@@ -59,7 +59,7 @@
 
 ### Скриншоты первой версии (v1.0.0)
 
-Первая версия в фиолетовой теме: библиотека, загрузки, JSON-источники, каталог и настройки. Отдельный exe — `dist/SunshineLauncher.exe`, установщик — `dist/SunshineLauncher-Setup-1.0.0.exe`, подробности — в [`README_v1.md`](README_v1.md).
+Первая версия в фиолетовой теме: библиотека, загрузки, JSON-источники, каталог и настройки. Отдельный exe — `dist/SunshineLauncher.exe`, установщик — `dist/inst/SunshineLauncher-Setup-1.0.0.exe`, подробности — в [`README_v1.md`](README_v1.md).
 
 ![Библиотека Sunshine Launcher v1](v1-library.png)
 
@@ -105,7 +105,7 @@
 | Версия | Установщик | Портативный exe |
 | --- | --- | --- |
 | **v2.2.0 (актуальная)** | [`Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe`](Sunshine%202/dist/SunshineLauncher2-Setup-2.2.0.exe) | [`Sunshine 2/dist/SunshineLauncher2.exe`](Sunshine%202/dist/SunshineLauncher2.exe) |
-| v1.0.0 | [`dist/SunshineLauncher-Setup-1.0.0.exe`](dist/SunshineLauncher-Setup-1.0.0.exe) | [`dist/SunshineLauncher.exe`](dist/SunshineLauncher.exe) |
+| v1.0.0 | [`dist/inst/SunshineLauncher-Setup-1.0.0.exe`](dist/inst/SunshineLauncher-Setup-1.0.0.exe) | [`dist/SunshineLauncher.exe`](dist/SunshineLauncher.exe) |
 
 Обе версии собраны на Python 3.8.10 x64 с `libtorrent 2.0.9` и `Pillow 10.4.0`, совместимы с Windows 7 SP1 x64 и новее. Ставятся и работают независимо друг от друга.
 

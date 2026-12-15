@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="dist/SunshineLauncher-Setup-1.0.0.exe"><b>Скачать установщик v1</b></a>
+  <a href="dist/inst/SunshineLauncher-Setup-1.0.0.exe"><b>Скачать установщик v1</b></a>
   &nbsp;·&nbsp;
   <a href="dist/SunshineLauncher.exe"><b>Портативный exe v1</b></a>
   &nbsp;·&nbsp;
@@ -70,7 +70,7 @@
 
 | Файл | Описание |
 | --- | --- |
-| [`dist/SunshineLauncher-Setup-1.0.0.exe`](dist/SunshineLauncher-Setup-1.0.0.exe) | Установщик v1 (Inno Setup 6.7.4, Windows 7 SP1 x64+) |
+| [`dist/inst/SunshineLauncher-Setup-1.0.0.exe`](dist/inst/SunshineLauncher-Setup-1.0.0.exe) | Установщик v1 (Inno Setup 6.7.4, Windows 7 SP1 x64+) |
 | [`dist/SunshineLauncher.exe`](dist/SunshineLauncher.exe) | Портативный exe v1 (Python 3.8.10 x64, libtorrent 2.0.9, Pillow 10.4.0) |
 
 Установщик ставит приложение для текущего пользователя в `%LOCALAPPDATA%\Programs\Sunshine Launcher`, создаёт ярлыки и при удалении спрашивает, удалять ли данные.
