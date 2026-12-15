@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Sunshine 2/docs/screenshots/icon.png" width="128" alt="Sunshine Launcher 2">
+  <img src="docs/screenshots/icon.png" width="128" alt="Sunshine Launcher 2">
 </p>
 
 <h1 align="center">Sunshine Launcher 2</h1>
@@ -18,11 +18,11 @@
 </p>
 
 <p align="center">
-  <a href="Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe"><b>Скачать установщик</b></a>
+  <a href="Sunshine%202/dist/SunshineLauncher2-Setup-2.2.0.exe"><b>Скачать установщик</b></a>
   &nbsp;·&nbsp;
-  <a href="Sunshine 2/dist/SunshineLauncher2.exe"><b>Портативный exe</b></a>
+  <a href="Sunshine%202/dist/SunshineLauncher2.exe"><b>Портативный exe</b></a>
   &nbsp;·&nbsp;
-  <a href="Sunshine 2/README.md"><b>Полная документация v2</b></a>
+  <a href="Sunshine%202/README.md"><b>Полная документация v2</b></a>
   &nbsp;·&nbsp;
   <a href="README_v1.md"><b>Первая версия</b></a>
 </p>
@@ -33,29 +33,29 @@
 
 > Скриншоты сделаны в собранном `SunshineLauncher2.exe` версии 2.2.0 с демонстрационными данными.
 
-![Библиотека Sunshine Launcher 2](Sunshine 2/docs/screenshots/library.png)
+![Библиотека Sunshine Launcher 2](docs/screenshots/library.png)
 
 ### Ссылка из Hydra Launcher — просто вставить
 
 Вставляете `hydralauncher://...` в строку **«Ссылка»** сверху и нажимаете **«Открыть»** — лаунчер открывает окно выбора игр. JSON-источники добавлять не нужно.
 
-![Игры по ссылке Hydra](Sunshine 2/docs/screenshots/hydra-link.png)
+![Игры по ссылке Hydra](docs/screenshots/hydra-link.png)
 
 Выбираете игру → список ссылок → **«Скачать»** сразу запускает загрузку, **«Настроить…»** — выбрать папку и название.
 
-![Выбор ссылки](Sunshine 2/docs/screenshots/source-links.png)
+![Выбор ссылки](docs/screenshots/source-links.png)
 
 ### Остальные экраны
 
 | Загрузки | Источники JSON (необязательно) |
 | :---: | :---: |
-| ![Загрузки](Sunshine 2/docs/screenshots/downloads.png) | ![Источники JSON](Sunshine 2/docs/screenshots/sources.png) |
+| ![Загрузки](docs/screenshots/downloads.png) | ![Источники JSON](docs/screenshots/sources.png) |
 
 | Каталог бесплатных игр | Настройки и резервные копии |
 | :---: | :---: |
-| ![Каталог](Sunshine 2/docs/screenshots/catalog.png) | ![Настройки](Sunshine 2/docs/screenshots/settings.png) |
+| ![Каталог](docs/screenshots/catalog.png) | ![Настройки](docs/screenshots/settings.png) |
 
-![Добавление игры](Sunshine 2/docs/screenshots/add-game.png)
+![Добавление игры](docs/screenshots/add-game.png)
 
 ---
 
@@ -63,7 +63,7 @@
 
 В репозитории две версии лаунчера:
 
-- **`Sunshine 2/`** — актуальная вторая версия (v2.2.0): отдельный exe, установщик, свои данные в `%APPDATA%\SunshineLauncher2`. Полное описание — в [`Sunshine 2/README.md`](Sunshine 2/README.md).
+- **`Sunshine 2/`** — актуальная вторая версия (v2.2.0): отдельный exe, установщик, свои данные в `%APPDATA%\SunshineLauncher2`. Полное описание — в [`Sunshine 2/README.md`](Sunshine%202/README.md).
 - **корень репозитория** — первая версия (v1.0.0), её описание сохранено в [`README_v1.md`](README_v1.md). Версии можно использовать и устанавливать одновременно.
 
 ### Возможности второй версии
@@ -86,8 +86,8 @@
 
 | Файл | Описание |
 | --- | --- |
-| [`Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe`](Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe) | Установщик (Inno Setup 6.7.4), без прав администратора |
-| [`Sunshine 2/dist/SunshineLauncher2.exe`](Sunshine 2/dist/SunshineLauncher2.exe) | Портативный exe (Python 3.8.10 x64, libtorrent 2.0.9, Pillow 10.4.0) |
+| [`Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe`](Sunshine%202/dist/SunshineLauncher2-Setup-2.2.0.exe) | Установщик (Inno Setup 6.7.4), без прав администратора |
+| [`Sunshine 2/dist/SunshineLauncher2.exe`](Sunshine%202/dist/SunshineLauncher2.exe) | Портативный exe (Python 3.8.10 x64, libtorrent 2.0.9, Pillow 10.4.0) |
 
 Тихая установка:
 
