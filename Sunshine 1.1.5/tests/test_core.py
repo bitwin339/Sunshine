@@ -494,6 +494,49 @@ class _TorrentHandler(BaseHTTPRequestHandler):
         pass
 
 
+class _CloudflareHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>challenges.cloudflare.com</body></html>"
+        self.send_response(403)
+        self.send_header("Content-Type", "text/html; charset=UTF-8")
+        self.send_header("Server", "cloudflare")
+        self.send_header("CF-Mitigated", "challenge")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+class CloudflareDetectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _CloudflareHandler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=2)
+
+    def test_cloudflare_403_raises_helpful_error(self):
+        url = "http://127.0.0.1:{}/sources/fitgirl.json".format(self.port)
+        with self.assertRaises(sources.CloudflareBlockedError) as ctx:
+            sources.fetch_source_bytes(url, "url")
+        message = str(ctx.exception)
+        self.assertIn("Cloudflare", message)
+        self.assertIn("браузере", message)
+        self.assertIn("вставьте", message)
+
+    def test_bom_in_json_string(self):
+        data = sources.decode_json_bytes('\ufeff{"name": "Test", "downloads": []}')
+        self.assertEqual(data["name"], "Test")
+
+
 class TorrentDownloadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -35,8 +35,22 @@ class SourceFetchError(Exception):
     """Не удалось получить JSON-источник."""
 
 
+class CloudflareBlockedError(SourceFetchError):
+    """Сайт закрыт Cloudflare-проверкой и не отдаёт JSON программе."""
+
+
 class SourceFormatError(Exception):
     """JSON получен, но его формат не подходит."""
+
+
+def _cloudflare_message(code=None):
+    text = "Сайт защищён Cloudflare и не отдаёт JSON напрямую"
+    if code:
+        text += " (HTTP {})".format(code)
+    return (
+        text + ". Откройте ссылку в браузере, скопируйте JSON (Ctrl+A, Ctrl+C) "
+        "и вставьте в строку «Ссылка» — или сохраните файл .json и укажите путь к нему."
+    )
 
 
 def now_text():
@@ -100,25 +114,49 @@ def fetch_source_bytes(location, kind=None, timeout=30):
             data = response.read(MAX_FEED_BYTES + 1)
     except urllib.error.HTTPError as exc:
         code = exc.code
+        headers = {}
+        try:
+            headers = {str(k).lower(): str(v).lower() for k, v in (exc.headers or {}).items()}
+        except Exception:
+            pass
+        body = b""
+        try:
+            body = exc.read(20000)
+        except Exception:
+            pass
         try:
             exc.close()
         except Exception:
             pass
+        body_low = body.lower()
+        cf_challenge = (
+            headers.get("cf-mitigated") == "challenge"
+            or b"just a moment" in body_low
+            or b"challenges.cloudflare.com" in body_low
+            or (code == 403 and headers.get("server") == "cloudflare")
+        )
+        if code in (403, 429, 503) and cf_challenge:
+            raise CloudflareBlockedError(_cloudflare_message(code))
         raise SourceFetchError("Сервер вернул HTTP {}".format(code))
     except Exception as exc:
+        if isinstance(exc, SourceFetchError):
+            raise
         raise SourceFetchError("Не удалось загрузить JSON: {}".format(exc))
 
     if not data.strip():
         raise SourceFetchError("Сервер вернул пустой ответ")
     if len(data) > MAX_FEED_BYTES:
         raise SourceFetchError("JSON-файл слишком большой (больше 64 МБ)")
+    head_low = data[:20000].lower()
+    if b"challenges.cloudflare.com" in head_low or b"<title>just a moment" in head_low:
+        raise CloudflareBlockedError(_cloudflare_message())
     return data
 
 
 def decode_json_bytes(raw):
     """Декодирует JSON: UTF-8 с BOM / без BOM, запасной вариант — cp1251."""
     if isinstance(raw, str):
-        text = raw
+        text = raw.lstrip("\ufeff").strip()
         try:
             return json.loads(text)
         except Exception as exc:

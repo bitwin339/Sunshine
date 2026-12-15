@@ -14,7 +14,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-7%20SP1%20x64%2B-0078D6?style=flat-square&logo=windows&logoColor=white">
   <img alt="UI" src="https://img.shields.io/badge/UI-Windows%2011%20Fluent%20%2B%20Hydra-17b8c9?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-27%20passed-3ddc97?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-29%20passed-3ddc97?style=flat-square">
 </p>
 
 ---
@@ -80,6 +80,18 @@
 - **Каталог бесплатных игр**: 0 A.D., SuperTuxKart, Xonotic, The Battle for Wesnoth, Luanti, OpenTTD, Shattered Pixel Dungeon, Veloren, Endless Sky, Hedgewars.
 - **Экспорт/импорт библиотеки в JSON**: игры, коллекции, избранное, время и обложки (base64) в одном файле.
 - **Горячие клавиши**: `Ctrl+T` — добавить торрент, `Ctrl+N` — добавить игру, `Ctrl+J` — добавить JSON-источник, `F5` — обновить страницу.
+
+---
+
+### Если сайт защищён Cloudflare (`hydralinks.cloud` и подобные)
+
+Некоторые сайты (например, `https://hydralinks.cloud/sources/fitgirl.json`) закрыты Cloudflare-проверкой и отвечают **HTTP 403** на запросы программ. Лаунчер покажет окно **«Сайт защищён Cloudflare»** и предложит простой способ:
+
+1. Нажмите **«Открыть в браузере»** — браузер сам пройдёт проверку и покажет JSON.
+2. На странице нажмите `Ctrl+A`, затем `Ctrl+C` — JSON скопируется в буфер обмена.
+3. Вернитесь в лаунчер и нажмите **«Вставить»** в строке «Ссылка» сверху — лаунчер сразу откроет список игр.
+
+Другой способ: сохраните страницу как файл `.json` и вставьте путь к нему в строку «Ссылка» (или добавьте файл на странице «Источники»). Лаунчер не обходит Cloudflare-защиту.
 
 ---
 
@@ -173,7 +185,7 @@ Sunshine 1.1.5/
 │   ├── theme.py                   — палитра Windows 11 Fluent
 │   ├── widgets.py                 — скруглённые кнопки, поля, чекбоксы, прогресс-бар
 │   └── gui.py                     — окно, сетка библиотеки, карточка игры и диалоги
-└── tests/test_core.py             — 27 тестов логики и синтаксиса Python 3.8
+└── tests/test_core.py             — 29 тестов логики и синтаксиса Python 3.8
 ```
 
 ---
@@ -184,7 +196,7 @@ Sunshine 1.1.5/
 python -m unittest discover -s tests -v
 ```
 
-27 тестов проходят на Python 3.8 и Python 3.14.
+29 тестов проходят на Python 3.8 и Python 3.14.
 
 ---
 

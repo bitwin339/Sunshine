@@ -22,6 +22,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import APP_NAME, __version__
 from .catalog import CATALOG
 from .sources import (
+    CloudflareBlockedError,
     classify_link,
     classify_uri,
     decode_json_bytes,
@@ -1014,6 +1015,49 @@ class HydraGamesDialog(BaseDialog):
             )
             return
         self.ok(self._shown[selection[0]][1])
+
+
+class CloudflareHelpDialog(BaseDialog):
+    """Помощь, когда сайт с JSON закрыт Cloudflare-проверкой."""
+
+    def __init__(self, parent, url, reason=""):
+        super().__init__(parent, "Сайт защищён Cloudflare", min_width=720)
+        self.url = url
+        self.add_header(
+            "Сайт защищён Cloudflare",
+            "Ссылка рабочая, но сайт не отдаёт JSON программе напрямую (HTTP 403 / проверка Cloudflare).",
+        )
+        tk.Label(
+            self.container, text=shorten_path(url, 100), bg=C.panel, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=max(320, self.min_width - 56), padx=12, pady=8,
+        ).pack(fill="x", pady=(0, 12))
+        steps = (
+            "Как открыть игры из этой ссылки:\n\n"
+            "1. Нажмите «Открыть в браузере» и дождитесь, пока страница покажет JSON "
+            "(браузер сам пройдёт проверку Cloudflare).\n"
+            "2. На странице нажмите Ctrl+A, затем Ctrl+C — весь JSON скопируется в буфер обмена.\n"
+            "3. Вернитесь в лаунчер и нажмите «Вставить» в строке «Ссылка» сверху — "
+            "лаунчер сразу покажет список игр.\n\n"
+            "Другой способ: сохраните страницу как файл .json и вставьте путь к нему "
+            "в строку «Ссылка» (или добавьте файл на странице «Источники»)."
+        )
+        tk.Label(
+            self.container, text=steps, bg=C.card, fg=C.text, font=font(9),
+            anchor="w", justify="left", wraplength=max(320, self.min_width - 56), padx=14, pady=12,
+        ).pack(fill="x")
+        if reason:
+            tk.Label(
+                self.container, text=reason, bg=C.bg, fg=C.dim, font=font(8),
+                anchor="w", justify="left", wraplength=max(320, self.min_width - 56),
+            ).pack(fill="x", pady=(8, 0))
+        buttons = tk.Frame(self.container, bg=C.bg)
+        buttons.pack(fill="x", pady=(16, 0))
+        make_button(
+            buttons, "Открыть в браузере", lambda: self.ok(True), kind="primary", padx=18, pady=9,
+        ).pack(side="right")
+        make_button(
+            buttons, "Отмена", lambda: self.ok(False), kind="secondary", padx=18, pady=9,
+        ).pack(side="right", padx=(0, 8))
 
 
 class LinkChoiceDialog(BaseDialog):
@@ -2821,7 +2865,7 @@ class LauncherApp:
         except tk.TclError:
             self.set_status("Буфер обмена пуст", temp=True)
             return
-        text = (text or "").strip()
+        text = (text or "").lstrip("\ufeff").strip()
         if not text:
             self.set_status("Буфер обмена пуст", temp=True)
             return
@@ -2928,6 +2972,7 @@ class LauncherApp:
 
     def _add_pasted_link_data(self, text):
         """Показывает игры из вставленного JSON-текста без сохранения источника."""
+        text = (text or "").lstrip("\ufeff").strip()
         try:
             data = decode_json_bytes(text)
             parsed = parse_feed(data, "Ссылка Hydra")
@@ -2965,6 +3010,11 @@ class LauncherApp:
                     "items": parsed["items"],
                     "skipped": int(parsed.get("skipped") or 0),
                 })
+            except CloudflareBlockedError as exc:
+                self._hydra_queue.put({
+                    "key": key, "ok": False, "cloudflare": True,
+                    "url": location, "error": str(exc) or exc.__class__.__name__,
+                })
             except Exception as exc:
                 self._hydra_queue.put({
                     "key": key, "ok": False, "error": str(exc) or exc.__class__.__name__,
@@ -2988,6 +3038,21 @@ class LauncherApp:
                 self._show_hydra_games(
                     result["name"], result["items"], key[0], result.get("skipped", 0),
                 )
+            elif result.get("cloudflare"):
+                url = result.get("url", "")
+                dialog = CloudflareHelpDialog(self.root, url, result.get("error", ""))
+                if dialog.show():
+                    if url:
+                        webbrowser.open(url)
+                    self.set_status(
+                        "Открыл ссылку в браузере. Скопируйте JSON (Ctrl+A, Ctrl+C) и нажмите «Вставить» в строке «Ссылка».",
+                        temp=False,
+                    )
+                else:
+                    self.set_status(
+                        "Ссылка защищена Cloudflare: скопируйте JSON из браузера и вставьте в строку «Ссылка».",
+                        temp=False,
+                    )
             else:
                 self.set_status("Не удалось загрузить ссылку Hydra", temp=True)
                 messagebox.showerror(
