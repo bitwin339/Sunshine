@@ -57,9 +57,10 @@ if errorlevel 1 "%GIT%" config user.email "bitwin339@users.noreply.github.com"
 if errorlevel 1 (
     echo Новых изменений для коммита нет или коммит не удался.
 )
+"%GIT%" pull --rebase origin main >nul 2>nul
 
 echo.
-echo Отправляю изменения на GitHub (может открыться окно входа в GitHub — войдите как bitwin339)...
+echo Отправляю изменения на GitHub (сейчас откроется вход в GitHub — войдите как bitwin339)...
 "%GIT%" push -u origin main
 if errorlevel 1 (
     echo.
