@@ -1,0 +1,2731 @@
+"""Графический интерфейс Sunshine Launcher (Tkinter, совместим с Python 3.8 / Windows 7)."""
+
+import datetime
+import math
+import os
+import queue
+import re
+import subprocess
+import threading
+import traceback
+import uuid
+import webbrowser
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+from . import APP_NAME, __version__
+from .catalog import CATALOG
+from .sources import (
+    classify_uri,
+    derive_source_name,
+    fetch_source_bytes,
+    is_http_url,
+    is_torrent_uri,
+    now_text,
+    parse_source_bytes,
+)
+from .storage import LauncherStore
+from .theme import C, font, init_styles
+from .torrents import (
+    GEOMETRY_RE,
+    SourceError,
+    TorrentEngine,
+    detect_kind,
+    display_name_for_source,
+    download_torrent_file,
+    find_game_executable,
+    human_rate,
+    human_size,
+    open_external,
+)
+from .widgets import ProgressBar, ScrollableFrame, make_button, make_checkbutton, make_entry
+
+try:
+    from PIL import Image, ImageTk
+    HAS_PIL = True
+except Exception:
+    Image = None
+    ImageTk = None
+    HAS_PIL = False
+
+
+# --------------------------------------------------------------------- вспомогательные функции
+
+def log_message(store, text):
+    """Пишет одну строку в launcher.log рядом с данными приложения."""
+    try:
+        path = Path(store.data_dir) / "launcher.log"
+        with open(str(path), "a", encoding="utf-8") as fh:
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            fh.write("[{}] {}\n".format(stamp, text))
+    except Exception:
+        pass
+
+
+def log_error(store, context, exc):
+    """Пишет ошибку в launcher.log рядом с данными приложения."""
+    try:
+        path = Path(store.data_dir) / "launcher.log"
+        with open(str(path), "a", encoding="utf-8") as fh:
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            fh.write("[{}] {}: {}\n{}\n".format(stamp, context, exc, traceback.format_exc()))
+    except Exception:
+        pass
+
+
+def load_photo(path, max_width, max_height):
+    """Загружает обложку: через Pillow (если есть) или штатным PhotoImage (PNG/GIF)."""
+    if not path or not os.path.isfile(path):
+        return None
+    if HAS_PIL:
+        try:
+            image = Image.open(path)
+            image.load()
+            if image.mode not in ("RGB", "RGBA"):
+                image = image.convert("RGB")
+            resample = getattr(Image, "LANCZOS", getattr(Image, "BICUBIC", 1))
+            image.thumbnail((max_width, max_height), resample)
+            return ImageTk.PhotoImage(image)
+        except Exception:
+            pass
+    try:
+        photo = tk.PhotoImage(file=path)
+        width = max(1, photo.width())
+        height = max(1, photo.height())
+        factor = max(
+            1,
+            int(math.ceil(width / float(max_width))),
+            int(math.ceil(height / float(max_height))),
+        )
+        if factor > 1:
+            photo = photo.subsample(factor)
+        return photo
+    except Exception:
+        return None
+
+
+def shorten_path(path, limit=60):
+    path = str(path or "")
+    if len(path) <= limit:
+        return path
+    left = max(4, limit // 2 - 2)
+    right = max(4, limit - left - 1)
+    return path[:left] + "…" + path[-right:]
+
+
+def engine_failure_reason(error, limit=0):
+    """Короткая понятная причина, по которой libtorrent не загрузился."""
+    error = (error or "").strip()
+    if not error:
+        text = "не найден"
+    elif error.startswith("No module named"):
+        text = "не установлен (pip install libtorrent)"
+    else:
+        text = "не загрузился: {}".format(error)
+    if limit and len(text) > limit:
+        text = text[:max(1, limit - 1)].rstrip() + "…"
+    return text
+
+
+def initials_for_title(title):
+    words = [w for w in re.split(r"[\s\-_:.!]+", (title or "").strip()) if w]
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
+def center_over(win, parent, width, height):
+    """Ставит окно по центру родителя с поправкой на границы экрана."""
+    try:
+        sw = win.winfo_screenwidth()
+        sh = win.winfo_screenheight()
+    except tk.TclError:
+        sw, sh = 1366, 768
+    width = min(width, max(320, sw - 20))
+    height = min(height, max(240, sh - 80))
+    try:
+        px = parent.winfo_rootx()
+        py = parent.winfo_rooty()
+        pw = parent.winfo_width()
+        ph = parent.winfo_height()
+    except tk.TclError:
+        px, py, pw, ph = 0, 0, sw, sh
+    if pw <= 1 or ph <= 1:
+        px, py, pw, ph = 0, 0, sw, sh
+    x = px + (pw - width) // 2
+    y = py + (ph - height) // 2
+    x = max(0, min(x, sw - width - 8))
+    y = max(0, min(y, sh - height - 48))
+    win.geometry("{}x{}+{}+{}".format(width, height, x, y))
+
+
+# --------------------------------------------------------------------- диалоги
+
+class BaseDialog(tk.Toplevel):
+    """Базовое модальное окно в стиле лаунчера."""
+
+    def __init__(self, parent, title, min_width=560):
+        super().__init__(parent)
+        self.parent = parent
+        self.result = None
+        self.min_width = min_width
+        self.title(title)
+        self.configure(bg=C.bg)
+        self.resizable(False, False)
+        self.transient(parent)
+        self.withdraw()
+        self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.bind("<Escape>", lambda _e: self.cancel())
+        self.container = tk.Frame(self, bg=C.bg, padx=24, pady=20)
+        self.container.pack(fill="both", expand=True)
+
+    def add_header(self, title, subtitle=""):
+        tk.Label(
+            self.container, text=title, bg=C.bg, fg=C.text,
+            font=font(16, "bold"), anchor="w", justify="left",
+        ).pack(fill="x")
+        if subtitle:
+            tk.Label(
+                self.container, text=subtitle, bg=C.bg, fg=C.muted,
+                font=font(9), anchor="w", justify="left",
+                wraplength=max(320, self.min_width - 56),
+            ).pack(fill="x", pady=(5, 14))
+        else:
+            tk.Frame(self.container, bg=C.bg, height=12).pack()
+
+    def show(self, focus=None):
+        self.update_idletasks()
+        width = max(self.min_width, self.winfo_reqwidth())
+        height = self.winfo_reqheight()
+        center_over(self, self.parent, width, height)
+        self.deiconify()
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+        if focus is not None:
+            try:
+                focus.focus_set()
+            except tk.TclError:
+                pass
+        self.wait_window(self)
+        return self.result
+
+    def ok(self, result):
+        self.result = result
+        self.destroy()
+
+    def cancel(self):
+        self.result = None
+        self.destroy()
+
+
+class AddGameDialog(BaseDialog):
+    """Добавление или редактирование игры в библиотеке."""
+
+    def __init__(self, parent, store, game=None):
+        super().__init__(parent, "Редактировать игру" if game else "Добавить игру", min_width=640)
+        self.store = store
+        self.game = game
+        self._selected_cover = None
+        self._remove_cover = False
+
+        self.add_header(
+            "Редактировать игру" if game else "Добавить игру",
+            "Укажите название и путь к исполняемому файлу. Остальные поля можно заполнить позже.",
+        )
+
+        form = tk.Frame(self.container, bg=C.bg)
+        form.pack(fill="x")
+        form.grid_columnconfigure(1, weight=1)
+
+        self.title_var = tk.StringVar(value=(game or {}).get("title", ""))
+        self.exe_var = tk.StringVar(value=(game or {}).get("exe", ""))
+        self.args_var = tk.StringVar(value=(game or {}).get("args", ""))
+        self.workdir_var = tk.StringVar(value=(game or {}).get("workdir", ""))
+        existing_cover = ""
+        if game and game.get("cover"):
+            existing_cover = game["cover"]
+        self.cover_var = tk.StringVar(value=existing_cover or "не выбрана")
+
+        row = 0
+        self._form_label(form, "Название *", row)
+        self.title_entry = make_entry(form, self.title_var, width=48)
+        self.title_entry.grid(row=row, column=1, sticky="ew", pady=6)
+        row += 1
+
+        self._form_label(form, "Исполняемый файл *", row)
+        exe_row = tk.Frame(form, bg=C.bg)
+        exe_row.grid(row=row, column=1, sticky="ew", pady=6)
+        self.exe_entry = make_entry(exe_row, self.exe_var)
+        self.exe_entry.pack(side="left", fill="x", expand=True)
+        make_button(exe_row, "Обзор…", self._browse_exe, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+        row += 1
+
+        self._form_label(form, "Аргументы запуска", row)
+        self.args_entry = make_entry(form, self.args_var, width=48)
+        self.args_entry.grid(row=row, column=1, sticky="ew", pady=6)
+        row += 1
+
+        self._form_label(form, "Рабочая папка", row)
+        wd_row = tk.Frame(form, bg=C.bg)
+        wd_row.grid(row=row, column=1, sticky="ew", pady=6)
+        self.workdir_entry = make_entry(wd_row, self.workdir_var)
+        self.workdir_entry.pack(side="left", fill="x", expand=True)
+        make_button(wd_row, "Обзор…", self._browse_workdir, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+        row += 1
+
+        self._form_label(form, "Обложка", row)
+        cover_row = tk.Frame(form, bg=C.bg)
+        cover_row.grid(row=row, column=1, sticky="ew", pady=6)
+        self.cover_entry = make_entry(cover_row, self.cover_var)
+        self.cover_entry.configure(state="readonly")
+        self.cover_entry.pack(side="left", fill="x", expand=True)
+        make_button(cover_row, "Убрать", self._clear_cover, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+        make_button(cover_row, "Выбрать…", self._browse_cover, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(6, 0)
+        )
+        row += 1
+
+        self._form_label(form, "Описание", row)
+        self.desc_text = tk.Text(
+            form, height=4, width=48, bg=C.panel, fg=C.text, insertbackground=C.text,
+            relief="flat", highlightthickness=1, highlightbackground=C.border,
+            highlightcolor=C.accent, wrap="word", font=font(10), padx=8, pady=6,
+        )
+        self.desc_text.grid(row=row, column=1, sticky="ew", pady=6)
+        if game and game.get("description"):
+            self.desc_text.insert("1.0", game["description"])
+        row += 1
+
+        tk.Label(
+            self.container,
+            text="PNG и GIF работают без дополнительных библиотек. JPG, BMP и WebP — если установлен Pillow.",
+            bg=C.bg, fg=C.dim, font=font(8), anchor="w", justify="left",
+            wraplength=max(320, self.min_width - 56),
+        ).pack(fill="x", pady=(8, 0))
+
+        buttons = tk.Frame(self.container, bg=C.bg)
+        buttons.pack(fill="x", pady=(16, 0))
+        make_button(buttons, "Сохранить", self._submit, kind="primary", padx=18).pack(side="right")
+        make_button(buttons, "Отмена", self.cancel, kind="secondary", padx=18).pack(side="right", padx=(0, 8))
+
+        for widget in (self.title_entry, self.exe_entry, self.args_entry, self.workdir_entry):
+            widget.bind("<Return>", lambda _e: self._submit())
+
+    @staticmethod
+    def _form_label(form, text, row):
+        tk.Label(
+            form, text=text, bg=C.bg, fg=C.muted, font=font(10),
+            anchor="w", justify="left",
+        ).grid(row=row, column=0, sticky="nw", padx=(0, 14), pady=(12, 6))
+
+    def _browse_exe(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Выберите исполняемый файл игры",
+            filetypes=[
+                ("Программы", "*.exe *.bat *.cmd *.com *.lnk"),
+                ("Все файлы", "*.*"),
+            ],
+        )
+        if not path:
+            return
+        path = os.path.abspath(path)
+        self.exe_var.set(path)
+        if not self.title_var.get().strip():
+            self.title_var.set(os.path.splitext(os.path.basename(path))[0])
+
+    def _browse_workdir(self):
+        path = filedialog.askdirectory(parent=self, title="Выберите рабочую папку игры")
+        if path:
+            self.workdir_var.set(os.path.abspath(path))
+
+    def _browse_cover(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Выберите обложку игры",
+            filetypes=[
+                ("Изображения", "*.png *.gif *.jpg *.jpeg *.bmp *.webp"),
+                ("Все файлы", "*.*"),
+            ],
+        )
+        if not path:
+            return
+        self._selected_cover = os.path.abspath(path)
+        self._remove_cover = False
+        self.cover_var.set(os.path.basename(path))
+
+    def _clear_cover(self):
+        self._selected_cover = None
+        self._remove_cover = True
+        self.cover_var.set("не выбрана")
+
+    def _submit(self):
+        title = self.title_var.get().strip()
+        if not title:
+            messagebox.showerror("Не хватает данных", "Укажите название игры.", parent=self)
+            self.title_entry.focus_set()
+            return
+        exe = self.exe_var.get().strip()
+        if not exe:
+            messagebox.showerror("Не хватает данных", "Укажите путь к исполняемому файлу игры.", parent=self)
+            self.exe_entry.focus_set()
+            return
+        exe_abs = os.path.abspath(exe)
+        same_as_old = bool(self.game and os.path.normcase(exe_abs) == os.path.normcase(self.game.get("exe", "")))
+        if not os.path.isfile(exe_abs) and not same_as_old:
+            messagebox.showerror(
+                "Файл не найден",
+                "Исполняемый файл не найден:\n{}\n\nПроверьте путь к игре.".format(exe_abs),
+                parent=self,
+            )
+            self.exe_entry.focus_set()
+            return
+
+        workdir = self.workdir_var.get().strip()
+        if workdir:
+            workdir = os.path.abspath(workdir)
+            if not os.path.isdir(workdir):
+                messagebox.showerror(
+                    "Папка не найдена",
+                    "Рабочая папка не найдена:\n{}".format(workdir),
+                    parent=self,
+                )
+                self.workdir_entry.focus_set()
+                return
+
+        self.ok({
+            "title": title,
+            "exe": exe_abs,
+            "args": self.args_var.get().strip(),
+            "workdir": workdir,
+            "description": self.desc_text.get("1.0", "end-1c").strip(),
+            "cover_source": self._selected_cover,
+            "remove_cover": self._remove_cover,
+        })
+
+
+class AddTorrentDialog(BaseDialog):
+    """Добавление magnet-ссылки, ссылки на .torrent или локального .torrent."""
+
+    def __init__(self, parent, store, engine_available, initial_source="", initial_name=""):
+        super().__init__(parent, "Добавить торрент", min_width=660)
+        self.store = store
+        self.engine_available = engine_available
+
+        self.add_header(
+            "Добавить торрент",
+            "Вставьте magnet-ссылку или прямую ссылку на .torrent, либо выберите файл .torrent на диске.",
+        )
+
+        form = tk.Frame(self.container, bg=C.bg)
+        form.pack(fill="x")
+        form.grid_columnconfigure(1, weight=1)
+
+        self.link_var = tk.StringVar(value=initial_source or "")
+        self.name_var = tk.StringVar(value=initial_name or "")
+        self.folder_var = tk.StringVar(value=store.settings.get("download_dir", ""))
+        self.auto_add_var = tk.BooleanVar(value=bool(store.settings.get("auto_add_downloads", True)))
+
+        self._label(form, "Ссылка или файл *", 0)
+        link_row = tk.Frame(form, bg=C.bg)
+        link_row.grid(row=0, column=1, sticky="ew", pady=6)
+        self.link_entry = make_entry(link_row, self.link_var)
+        self.link_entry.pack(side="left", fill="x", expand=True)
+        make_button(link_row, "Выбрать .torrent…", self._browse_torrent, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+
+        tk.Label(
+            form, text="magnet:?xt=urn:btih:…  ·  https://example.org/game.torrent  ·  D:\\Downloads\\game.torrent",
+            bg=C.bg, fg=C.dim, font=font(8), anchor="w", justify="left",
+        ).grid(row=1, column=1, sticky="w", pady=(0, 4))
+
+        self._label(form, "Название", 2)
+        self.name_entry = make_entry(form, self.name_var, width=48)
+        self.name_entry.grid(row=2, column=1, sticky="ew", pady=6)
+        tk.Label(
+            form, text="Необязательно — если оставить пустым, название возьмётся из ссылки или файла.",
+            bg=C.bg, fg=C.dim, font=font(8), anchor="w", justify="left",
+        ).grid(row=3, column=1, sticky="w", pady=(0, 4))
+
+        self._label(form, "Папка загрузки *", 4)
+        folder_row = tk.Frame(form, bg=C.bg)
+        folder_row.grid(row=4, column=1, sticky="ew", pady=6)
+        self.folder_entry = make_entry(folder_row, self.folder_var)
+        self.folder_entry.pack(side="left", fill="x", expand=True)
+        make_button(folder_row, "Обзор…", self._browse_folder, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+
+        make_checkbutton(
+            self.container,
+            "Добавить игру в библиотеку после завершения загрузки",
+            self.auto_add_var,
+            bg=C.bg,
+        ).pack(fill="x", pady=(14, 6))
+
+        if engine_available:
+            note = "libtorrent подключён: загрузка пойдёт внутри лаунчера."
+            note_color = C.green
+        else:
+            note = (
+                "libtorrent не найден: ссылка откроется во внешнем торрент-клиенте. "
+                "После скачивания игру можно импортировать из папки."
+            )
+            note_color = C.yellow
+        tk.Label(
+            self.container, text=note, bg=C.bg, fg=note_color, font=font(9),
+            anchor="w", justify="left", wraplength=max(320, self.min_width - 56),
+        ).pack(fill="x", pady=(2, 0))
+
+        buttons = tk.Frame(self.container, bg=C.bg)
+        buttons.pack(fill="x", pady=(16, 0))
+        make_button(buttons, "Добавить загрузку", self._submit, kind="primary", padx=18).pack(side="right")
+        make_button(buttons, "Отмена", self.cancel, kind="secondary", padx=18).pack(side="right", padx=(0, 8))
+
+        for widget in (self.link_entry, self.name_entry, self.folder_entry):
+            widget.bind("<Return>", lambda _e: self._submit())
+
+    @staticmethod
+    def _label(form, text, row):
+        tk.Label(
+            form, text=text, bg=C.bg, fg=C.muted, font=font(10),
+            anchor="w", justify="left",
+        ).grid(row=row, column=0, sticky="nw", padx=(0, 14), pady=(12, 6))
+
+    def _browse_torrent(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Выберите файл .torrent",
+            filetypes=[("Торрент-файлы", "*.torrent"), ("Все файлы", "*.*")],
+        )
+        if path:
+            self.link_var.set(os.path.abspath(path))
+
+    def _browse_folder(self):
+        initial = self.folder_var.get().strip()
+        if not os.path.isdir(initial):
+            initial = os.path.expanduser("~")
+        path = filedialog.askdirectory(parent=self, title="Выберите папку для загрузки", initialdir=initial)
+        if path:
+            self.folder_var.set(os.path.abspath(path))
+
+    def _submit(self):
+        source = self.link_var.get().strip()
+        kind = detect_kind(source)
+        if kind is None:
+            messagebox.showerror(
+                "Проверьте ссылку",
+                "Введите magnet-ссылку, ссылку http(s) на .torrent\nили выберите существующий файл .torrent.",
+                parent=self,
+            )
+            self.link_entry.focus_set()
+            return
+        if kind == "torrent":
+            source = os.path.abspath(source)
+        folder = self.folder_var.get().strip()
+        if not folder:
+            messagebox.showerror("Не указана папка", "Укажите папку для загрузки.", parent=self)
+            self.folder_entry.focus_set()
+            return
+        folder = os.path.abspath(os.path.expanduser(folder))
+        name = self.name_var.get().strip() or display_name_for_source(source, kind)
+        self.ok({
+            "source": source,
+            "kind": kind,
+            "name": name,
+            "save_path": folder,
+            "auto_add": bool(self.auto_add_var.get()),
+        })
+
+
+class AddSourceDialog(BaseDialog):
+    """Добавление JSON-источника загрузок (формат Hydra download sources)."""
+
+    def __init__(self, parent, store):
+        super().__init__(parent, "Добавить JSON-источник", min_width=680)
+        self.store = store
+        self.add_header(
+            "Добавить JSON-источник",
+            "Укажите ссылку http(s) на JSON-файл или выберите JSON-файл на диске. "
+            "Формат совместим с Download Sources из Hydra Launcher.",
+        )
+
+        form = tk.Frame(self.container, bg=C.bg)
+        form.pack(fill="x")
+        form.grid_columnconfigure(1, weight=1)
+
+        self.location_var = tk.StringVar()
+        self.name_var = tk.StringVar()
+
+        tk.Label(form, text="Ссылка на JSON или файл *", bg=C.bg, fg=C.muted, font=font(10)).grid(
+            row=0, column=0, sticky="nw", padx=(0, 14), pady=(12, 6)
+        )
+        loc_row = tk.Frame(form, bg=C.bg)
+        loc_row.grid(row=0, column=1, sticky="ew", pady=6)
+        self.location_entry = make_entry(loc_row, self.location_var)
+        self.location_entry.pack(side="left", fill="x", expand=True)
+        make_button(loc_row, "Выбрать .json…", self._browse_json, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+
+        tk.Label(form, text="Название", bg=C.bg, fg=C.muted, font=font(10)).grid(
+            row=1, column=0, sticky="w", padx=(0, 14), pady=6
+        )
+        self.name_entry = make_entry(form, self.name_var, width=48)
+        self.name_entry.grid(row=1, column=1, sticky="ew", pady=6)
+        tk.Label(
+            form, text="Необязательно — если пусто, имя возьмётся из поля \"name\" внутри JSON или из адреса.",
+            bg=C.bg, fg=C.dim, font=font(8), anchor="w", justify="left",
+        ).grid(row=2, column=1, sticky="w", pady=(0, 6))
+
+        example = (
+            "{\n"
+            "  \"name\": \"Мой источник\",\n"
+            "  \"downloads\": [\n"
+            "    { \"title\": \"Название игры\",\n"
+            "      \"uris\": [\"magnet:?xt=urn:btih:...\"],\n"
+            "      \"uploadDate\": \"2026-01-01T00:00:00.000Z\",\n"
+            "      \"fileSize\": \"1.50 GB\" }\n"
+            "  ]\n"
+            "}"
+        )
+        tk.Label(
+            self.container, text=example, bg=C.panel, fg=C.muted, font=font(8),
+            anchor="w", justify="left", padx=12, pady=10,
+        ).pack(fill="x", pady=(8, 0))
+
+        buttons = tk.Frame(self.container, bg=C.bg)
+        buttons.pack(fill="x", pady=(16, 0))
+        make_button(buttons, "Добавить источник", self._submit, kind="primary", padx=18).pack(side="right")
+        make_button(buttons, "Отмена", self.cancel, kind="secondary", padx=18).pack(side="right", padx=(0, 8))
+
+        self.location_entry.bind("<Return>", lambda _e: self._submit())
+        self.name_entry.bind("<Return>", lambda _e: self._submit())
+
+    def _browse_json(self):
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Выберите JSON-источник",
+            filetypes=[("JSON-файлы", "*.json"), ("Все файлы", "*.*")],
+        )
+        if path:
+            self.location_var.set(os.path.abspath(path))
+
+    def _submit(self):
+        location = self.location_var.get().strip()
+        if not location:
+            messagebox.showerror("Не указан источник", "Введите ссылку на JSON или выберите JSON-файл.", parent=self)
+            self.location_entry.focus_set()
+            return
+        if is_http_url(location):
+            kind = "url"
+        else:
+            location = os.path.abspath(os.path.expanduser(location))
+            if not os.path.isfile(location):
+                messagebox.showerror(
+                    "Файл не найден",
+                    "Не удалось найти JSON-файл:\n{}\n\nУкажите ссылку http(s)://… или выберите существующий файл.".format(location),
+                    parent=self,
+                )
+                self.location_entry.focus_set()
+                return
+            kind = "file"
+        name = self.name_var.get().strip() or derive_source_name(location, kind)
+        self.ok({"location": location, "kind": kind, "name": name})
+
+
+class SourceItemDialog(BaseDialog):
+    """Диалог выбора ссылки из записи JSON-источника."""
+
+    def __init__(self, parent, source, item):
+        super().__init__(parent, "Ссылки на игру", min_width=700)
+        self.source = source
+        self.item = item
+        self.uris = list(item.get("uris") or [])
+        self.status_var = tk.StringVar(value="")
+
+        self.add_header(item.get("title") or "Без названия", self._subtitle())
+        description = (item.get("description") or "").strip()
+        if description:
+            if len(description) > 420:
+                description = description[:417].rstrip() + "…"
+            tk.Label(
+                self.container, text=description, bg=C.bg, fg=C.muted, font=font(9),
+                anchor="w", justify="left", wraplength=max(360, self.min_width - 56),
+            ).pack(fill="x", pady=(0, 10))
+
+        links = tk.Frame(self.container, bg=C.bg)
+        links.pack(fill="x")
+        if not self.uris:
+            tk.Label(links, text="В этой записи нет ссылок.", bg=C.bg, fg=C.muted, font=font(10)).pack(anchor="w")
+        for uri in self.uris:
+            self._build_link_row(links, uri)
+
+        tk.Label(
+            self.container, textvariable=self.status_var, bg=C.bg, fg=C.green, font=font(9),
+            anchor="w", justify="left", wraplength=max(360, self.min_width - 56),
+        ).pack(fill="x", pady=(6, 0))
+
+        buttons = tk.Frame(self.container, bg=C.bg)
+        buttons.pack(fill="x", pady=(12, 0))
+        make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=18).pack(side="right")
+
+    def _subtitle(self):
+        parts = []
+        source_name = (self.source or {}).get("name")
+        if source_name:
+            parts.append("Источник: {}".format(source_name))
+        if self.item.get("file_size"):
+            parts.append("Размер: {}".format(self.item["file_size"]))
+        if self.item.get("upload_date"):
+            parts.append("Дата: {}".format(self.item["upload_date"][:10]))
+        parts.append("Ссылок: {}".format(len(self.uris)))
+        return "  ·  ".join(parts)
+
+    def _build_link_row(self, parent, uri):
+        kind = classify_uri(uri)
+        row = tk.Frame(
+            parent, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+            padx=12, pady=9,
+        )
+        row.pack(fill="x", pady=(0, 8))
+
+        right = tk.Frame(row, bg=C.card)
+        right.pack(side="right", padx=(10, 0))
+
+        if is_torrent_uri(uri):
+            type_text, type_color = ("Magnet", C.accent) if kind == "magnet" else ("Torrent", C.blue)
+            if kind == "file":
+                type_text = "Файл .torrent"
+            make_button(
+                right, "Скачать", lambda u=uri: self.ok({"action": "download", "uri": u}),
+                kind="primary", size=9, padx=12, pady=5,
+            ).pack(side="right")
+        elif kind == "http":
+            type_text, type_color = "Ссылка", C.yellow
+            make_button(
+                right, "Открыть", lambda u=uri: self._open_in_browser(u),
+                kind="blue", size=9, padx=12, pady=5,
+            ).pack(side="right")
+        else:
+            type_text, type_color = "Другое", C.muted
+
+        make_button(
+            right, "Копировать", lambda u=uri: self._copy(u),
+            kind="secondary", size=9, padx=10, pady=5,
+        ).pack(side="right", padx=(0, 6))
+
+        left = tk.Frame(row, bg=C.card)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text=type_text, bg=C.card, fg=type_color, font=font(8, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(
+            left, text=shorten_path(uri, 82), bg=C.card, fg=C.text, font=font(9),
+            anchor="w", justify="left", wraplength=470,
+        ).pack(anchor="w", fill="x", pady=(3, 0))
+        if kind == "http":
+            tk.Label(
+                left, text="Файлообменник или веб-ссылка — откроется в браузере.",
+                bg=C.card, fg=C.dim, font=font(8), anchor="w",
+            ).pack(anchor="w", pady=(2, 0))
+
+    def _copy(self, uri):
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(uri)
+            self.update_idletasks()
+            self.status_var.set("Ссылка скопирована в буфер обмена.")
+        except tk.TclError:
+            self.status_var.set("Не удалось скопировать ссылку.")
+
+    def _open_in_browser(self, uri):
+        try:
+            webbrowser.open(uri)
+            self.status_var.set("Ссылка открыта в браузере.")
+        except Exception as exc:
+            self.status_var.set("Не удалось открыть ссылку: {}".format(exc))
+
+
+# --------------------------------------------------------------------- страницы
+
+class LibraryPage(tk.Frame):
+    """Страница «Библиотека»."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=C.bg)
+        self.app = app
+        self.query = tk.StringVar()
+        self.subtitle_var = tk.StringVar(value="Игр: 0")
+        self._photo_refs = []
+
+        header = tk.Frame(self, bg=C.bg)
+        header.pack(fill="x", padx=28, pady=(22, 8))
+        top = tk.Frame(header, bg=C.bg)
+        top.pack(fill="x")
+        left = tk.Frame(top, bg=C.bg)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="Моя библиотека", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, textvariable=self.subtitle_var, bg=C.bg, fg=C.muted, font=font(9), anchor="w").pack(
+            anchor="w", pady=(3, 0)
+        )
+        right = tk.Frame(top, bg=C.bg)
+        right.pack(side="right", anchor="n")
+        make_button(right, "+ Добавить игру", app.open_add_game, kind="primary").pack(side="right")
+        make_button(right, "+ Добавить торрент", app.open_add_torrent, kind="secondary").pack(
+            side="right", padx=(0, 8)
+        )
+
+        search_row = tk.Frame(header, bg=C.bg)
+        search_row.pack(fill="x", pady=(14, 0))
+        tk.Label(search_row, text="Поиск:", bg=C.bg, fg=C.muted, font=font(10)).pack(side="left", padx=(0, 8))
+        self.search_entry = make_entry(search_row, self.query, width=36)
+        self.search_entry.pack(side="left")
+        self.query.trace_add("write", lambda *_args: self.refresh())
+
+        self.scroll = ScrollableFrame(self, bg=C.bg)
+        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(0, 14))
+
+    def on_show(self):
+        self.refresh()
+
+    def refresh(self):
+        self._photo_refs = []
+        for child in self.scroll.body.winfo_children():
+            child.destroy()
+
+        games = list(self.app.store.library)
+        query = self.query.get().strip().casefold()
+        if query:
+            shown = [
+                g for g in games
+                if query in (g.get("title") or "").casefold()
+                or query in (g.get("description") or "").casefold()
+            ]
+            self.subtitle_var.set("Игр: {}  ·  найдено: {}".format(len(games), len(shown)))
+        else:
+            shown = games
+            self.subtitle_var.set("Игр: {}".format(len(games)))
+
+        if not games:
+            self._build_empty(
+                "Библиотека пуста",
+                "Добавьте установленную игру или скачайте новую через торрент-ссылку — она появится здесь.",
+                show_actions=True,
+            )
+            return
+        if not shown:
+            self._build_empty(
+                "Ничего не найдено",
+                "По запросу «{}» игр нет. Попробуйте изменить поиск.".format(self.query.get().strip()),
+                show_actions=False,
+            )
+            return
+
+        for game in shown:
+            self._build_card(game)
+
+    def _build_empty(self, title, description, show_actions):
+        box = tk.Frame(self.scroll.body, bg=C.bg)
+        box.pack(pady=70, padx=20)
+        tk.Label(box, text="SUNSHINE", bg=C.bg, fg=C.accent_soft, font=font(44, "bold")).pack()
+        tk.Label(box, text=title, bg=C.bg, fg=C.text, font=font(18, "bold")).pack(pady=(10, 6))
+        tk.Label(
+            box, text=description, bg=C.bg, fg=C.muted, font=font(10),
+            justify="center", wraplength=520,
+        ).pack()
+        if show_actions:
+            row = tk.Frame(box, bg=C.bg)
+            row.pack(pady=(20, 0))
+            make_button(row, "+ Добавить игру", self.app.open_add_game, kind="primary").pack(side="left", padx=(0, 8))
+            make_button(row, "+ Добавить торрент", self.app.open_add_torrent, kind="secondary").pack(side="left")
+
+    def _build_card(self, game):
+        card = tk.Frame(
+            self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+            highlightcolor=C.border, padx=14, pady=12,
+        )
+        card.pack(fill="x", pady=(0, 10))
+
+        cover = tk.Frame(card, bg=C.card_alt, width=92, height=122)
+        cover.pack(side="left")
+        cover.pack_propagate(False)
+        photo = load_photo(self.app.store.cover_path(game), 92, 122)
+        if photo is not None:
+            self._photo_refs.append(photo)
+            tk.Label(cover, image=photo, bg=C.card_alt, bd=0).pack(fill="both", expand=True)
+        else:
+            tk.Label(
+                cover, text=initials_for_title(game.get("title", "")), bg=C.accent_soft,
+                fg=C.accent, font=font(24, "bold"),
+            ).pack(fill="both", expand=True)
+
+        info = tk.Frame(card, bg=C.card)
+        info.pack(side="left", fill="both", expand=True, padx=(16, 12))
+        tk.Label(
+            info, text=game.get("title", "Без названия"), bg=C.card, fg=C.text,
+            font=font(13, "bold"), anchor="w", justify="left", wraplength=420,
+        ).pack(anchor="w", fill="x")
+
+        description = (game.get("description") or "").strip() or "Описание не указано."
+        if len(description) > 220:
+            description = description[:217].rstrip() + "…"
+        tk.Label(
+            info, text=description, bg=C.card, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=420,
+        ).pack(anchor="w", fill="x", pady=(7, 8))
+
+        tk.Label(
+            info, text=shorten_path(game.get("exe", ""), 64), bg=C.card, fg=C.dim,
+            font=font(8), anchor="w", justify="left",
+        ).pack(anchor="w", fill="x")
+
+        last_played = (game.get("last_played") or "").strip()
+        if last_played:
+            meta = "Последний запуск: {}".format(last_played[:16])
+        else:
+            meta = "Игра ещё не запускалась из лаунчера"
+        tk.Label(info, text=meta, bg=C.card, fg=C.dim, font=font(8), anchor="w").pack(
+            anchor="w", fill="x", pady=(3, 0)
+        )
+
+        actions = tk.Frame(card, bg=C.card)
+        actions.pack(side="right", fill="y")
+        game_id = game["id"]
+        make_button(
+            actions, "Играть", lambda gid=game_id: self.app.play_game_by_id(gid),
+            kind="primary", width=12, padx=8, pady=6,
+        ).pack(fill="x", pady=(0, 3))
+        make_button(
+            actions, "Папка", lambda gid=game_id: self.app.open_game_folder(gid),
+            kind="secondary", width=12, padx=8, pady=5,
+        ).pack(fill="x", pady=2)
+        make_button(
+            actions, "Изменить", lambda gid=game_id: self.app.edit_game_by_id(gid),
+            kind="secondary", width=12, padx=8, pady=5,
+        ).pack(fill="x", pady=2)
+        make_button(
+            actions, "Удалить", lambda gid=game_id: self.app.delete_game_by_id(gid),
+            kind="danger", width=12, padx=8, pady=5,
+        ).pack(fill="x", pady=(2, 0))
+
+
+class DownloadsPage(tk.Frame):
+    """Страница «Загрузки»."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=C.bg)
+        self.app = app
+        self._signature = None
+        self._cards = {}
+
+        header = tk.Frame(self, bg=C.bg)
+        header.pack(fill="x", padx=28, pady=(22, 8))
+        top = tk.Frame(header, bg=C.bg)
+        top.pack(fill="x")
+        left = tk.Frame(top, bg=C.bg)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="Загрузки", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(
+            left, text="Торренты и magnet-ссылки: встроенный движок или внешний клиент",
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w",
+        ).pack(anchor="w", pady=(3, 0))
+        right = tk.Frame(top, bg=C.bg)
+        right.pack(side="right", anchor="n")
+        make_button(right, "+ Добавить торрент", self.app.open_add_torrent, kind="primary").pack(side="right")
+        make_button(
+            right, "Папка загрузок", self.app.open_download_folder, kind="secondary",
+        ).pack(side="right", padx=(0, 8))
+
+        self.engine_var = tk.StringVar()
+        self.engine_label = tk.Label(
+            header, textvariable=self.engine_var, bg=C.bg, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=660,
+        )
+        self.engine_label.pack(fill="x", pady=(10, 0))
+
+        self.scroll = ScrollableFrame(self, bg=C.bg)
+        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(4, 14))
+
+    def on_show(self):
+        self._update_header()
+        self.refresh(force=False)
+
+    def _update_header(self):
+        engine = self.app.engine
+        folder = self.app.store.settings.get("download_dir", "")
+        if engine.available:
+            version = " {}".format(engine.version) if engine.version else ""
+            self.engine_var.set("Движок: libtorrent{} — загрузки идут внутри лаунчера.  Папка: {}".format(version, folder))
+            self.engine_label.configure(fg=C.green)
+        else:
+            reason = engine_failure_reason(engine.error, limit=180)
+            self.engine_var.set(
+                "Движок: libtorrent {} — ссылки открываются во внешнем торрент-клиенте.  Папка: {}".format(reason, folder)
+            )
+            self.engine_label.configure(fg=C.yellow)
+
+    def _signature_now(self, tasks):
+        return tuple(
+            (
+                t.get("id"), t.get("name"), t.get("status"), t.get("mode"),
+                bool(t.get("game_id")), t.get("error", ""),
+            )
+            for t in tasks
+        )
+
+    def refresh(self, force=False):
+        self._update_header()
+        tasks = list(self.app.store.downloads)
+        signature = self._signature_now(tasks)
+        if force or signature != self._signature:
+            self._signature = signature
+            self._rebuild(tasks)
+        else:
+            self._update_dynamic(tasks)
+
+    def _rebuild(self, tasks):
+        for child in self.scroll.body.winfo_children():
+            child.destroy()
+        self._cards = {}
+        if not tasks:
+            box = tk.Frame(self.scroll.body, bg=C.bg)
+            box.pack(pady=70, padx=20)
+            tk.Label(box, text="Загрузок пока нет", bg=C.bg, fg=C.text, font=font(18, "bold")).pack()
+            tk.Label(
+                box,
+                text="Нажмите «Добавить торрент» и вставьте magnet-ссылку, ссылку на .torrent или выберите файл.",
+                bg=C.bg, fg=C.muted, font=font(10), justify="center", wraplength=520,
+            ).pack(pady=(6, 18))
+            make_button(box, "+ Добавить торрент", self.app.open_add_torrent, kind="primary").pack()
+            return
+        for task in tasks:
+            self._build_card(task)
+
+    @staticmethod
+    def _status_meta(task):
+        if task.get("game_id"):
+            return "В библиотеке", C.green
+        if task.get("mode") == "external":
+            if task.get("error"):
+                return "Ошибка", C.red
+            return "Внешний клиент", C.accent
+        status = task.get("status", "")
+        mapping = {
+            "downloading": ("Загрузка", C.blue),
+            "queued": ("В очереди", C.muted),
+            "paused": ("Пауза", C.yellow),
+            "finished": ("Готово", C.green),
+            "error": ("Ошибка", C.red),
+        }
+        return mapping.get(status, (status or "—", C.muted))
+
+    @staticmethod
+    def _stats_text(task):
+        if task.get("mode") == "engine":
+            status = task.get("status")
+            progress = float(task.get("progress") or 0.0)
+            total = int(task.get("total_bytes") or 0)
+            done = int(task.get("done_bytes") or 0)
+            if status in ("downloading", "queued"):
+                if total > 0:
+                    return "↓ {}   ↑ {}   Пиры: {}   {} из {}".format(
+                        human_rate(task.get("download_rate")),
+                        human_rate(task.get("upload_rate")),
+                        int(task.get("peers") or 0),
+                        human_size(done),
+                        human_size(total),
+                    )
+                return "Получение метаданных торрента…   ↓ {}   Пиры: {}".format(
+                    human_rate(task.get("download_rate")), int(task.get("peers") or 0)
+                )
+            if status == "paused":
+                return "Приостановлено · {}%".format(int(progress * 100))
+            if status == "finished":
+                size = total or done
+                return "Загрузка завершена" + (" · {}".format(human_size(size)) if size else "")
+            if status == "error":
+                return "Ошибка: {}".format(task.get("error") or "неизвестная ошибка")
+        else:
+            if task.get("error"):
+                return "Не удалось открыть клиент: {}".format(task["error"])
+            if task.get("game_id"):
+                return "Игра импортирована в библиотеку."
+            return "Ожидает внешний торрент-клиент. После скачивания нажмите «Импортировать из папки»."
+        return ""
+
+    def _build_card(self, task):
+        task_id = task["id"]
+        card = tk.Frame(
+            self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+            padx=14, pady=12,
+        )
+        card.pack(fill="x", pady=(0, 10))
+        is_engine = task.get("mode") == "engine"
+
+        top = tk.Frame(card, bg=C.card)
+        top.pack(fill="x")
+        badge_text, badge_color = self._status_meta(task)
+        tk.Label(
+            top, text=badge_text, bg=C.card, fg=badge_color, font=font(9, "bold"),
+        ).pack(side="right", padx=(10, 0))
+
+        pct_label = None
+        if is_engine:
+            pct_label = tk.Label(top, text="", bg=C.card, fg=C.muted, font=font(10, "bold"))
+            pct_label.pack(side="right")
+
+        tk.Label(
+            top, text=task.get("name", "Торрент-загрузка"), bg=C.card, fg=C.text,
+            font=font(12, "bold"), anchor="w", justify="left", wraplength=500,
+        ).pack(side="left", fill="x", expand=True)
+
+        bar = None
+        if is_engine:
+            bar = ProgressBar(card, height=8)
+            bar.pack(fill="x", pady=(9, 7))
+
+        stats = tk.Label(
+            card, text=self._stats_text(task), bg=C.card, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=640,
+        )
+        stats.pack(fill="x", pady=(4, 0))
+
+        tk.Label(
+            card, text="Папка: {}".format(shorten_path(task.get("save_path", ""), 78)),
+            bg=C.card, fg=C.dim, font=font(8), anchor="w", justify="left",
+        ).pack(fill="x", pady=(4, 8))
+
+        actions = tk.Frame(card, bg=C.card)
+        actions.pack(fill="x")
+
+        def add_action(text, command, kind="secondary"):
+            make_button(actions, text, command, kind=kind, size=9, padx=11, pady=5).pack(
+                side="left", padx=(0, 8)
+            )
+
+        has_game = bool(task.get("game_id"))
+        if has_game:
+            add_action("Играть", lambda tid=task_id: self.app.play_task_game(tid), "primary")
+            add_action("Открыть папку", lambda tid=task_id: self.app.open_task_folder(tid))
+            add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+        elif is_engine:
+            status = task.get("status")
+            if status in ("downloading", "queued"):
+                add_action("Пауза", lambda tid=task_id: self.app.pause_download(tid))
+                add_action("Открыть папку", lambda tid=task_id: self.app.open_task_folder(tid))
+                add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+            elif status == "paused":
+                add_action("Продолжить", lambda tid=task_id: self.app.resume_download(tid), "primary")
+                add_action("Открыть папку", lambda tid=task_id: self.app.open_task_folder(tid))
+                add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+            elif status == "finished":
+                add_action("Добавить в библиотеку", lambda tid=task_id: self.app.import_finished_task(tid), "primary")
+                add_action("Открыть папку", lambda tid=task_id: self.app.open_task_folder(tid))
+                add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+            elif status == "error":
+                add_action("Повторить", lambda tid=task_id: self.app.retry_download(tid), "primary")
+                add_action("Открыть папку", lambda tid=task_id: self.app.open_task_folder(tid))
+                add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+        else:
+            add_action("Открыть в клиенте", lambda tid=task_id: self.app.handoff_task(tid), "primary")
+            add_action("Импортировать из папки", lambda tid=task_id: self.app.import_task_from_folder(tid))
+            add_action("Удалить", lambda tid=task_id: self.app.remove_download(tid), "danger")
+
+        self._cards[task_id] = {
+            "bar": bar,
+            "pct": pct_label,
+            "stats": stats,
+            "is_engine": is_engine,
+        }
+        self._update_card_dynamic(task)
+
+    def _update_card_dynamic(self, task):
+        widgets = self._cards.get(task.get("id"))
+        if not widgets:
+            return
+        widgets["stats"].configure(text=self._stats_text(task))
+        if widgets["is_engine"]:
+            progress = float(task.get("progress") or 0.0)
+            status = task.get("status", "")
+            if status == "finished":
+                color = C.green
+            elif status == "paused":
+                color = C.yellow
+            elif status == "error":
+                color = C.red
+            else:
+                color = C.accent
+            bar = widgets["bar"]
+            if bar is not None:
+                bar.set(progress, fill=color)
+            pct = widgets["pct"]
+            if pct is not None:
+                pct.configure(text="{}%".format(int(progress * 100)))
+
+    def _update_dynamic(self, tasks):
+        for task in tasks:
+            self._update_card_dynamic(task)
+
+
+class SourcesPage(tk.Frame):
+    """Страница «Источники JSON» — фиды в формате Hydra download sources."""
+
+    PAGE_SIZE = 30
+
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=C.bg)
+        self.app = app
+        self.selected_id = None
+        self.query = tk.StringVar()
+        self._limit = self.PAGE_SIZE
+        self._info_var = tk.StringVar(value="")
+        self._search_packed = False
+
+        header = tk.Frame(self, bg=C.bg)
+        header.pack(fill="x", padx=28, pady=(22, 8))
+        top = tk.Frame(header, bg=C.bg)
+        top.pack(fill="x")
+        left = tk.Frame(top, bg=C.bg)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="Источники JSON", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(
+            left,
+            text="Подключайте JSON-фиды с играми и ссылками — формат Download Sources как в Hydra Launcher",
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=560,
+        ).pack(anchor="w", pady=(3, 0))
+        right = tk.Frame(top, bg=C.bg)
+        right.pack(side="right", anchor="n")
+        make_button(right, "+ Добавить источник", self.app.open_add_source, kind="primary").pack(side="right")
+        make_button(right, "Обновить все", self.app.sync_all_sources, kind="secondary").pack(
+            side="right", padx=(0, 8)
+        )
+
+        self.scroll = ScrollableFrame(self, bg=C.bg)
+        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(8, 14))
+        self.sources_container = tk.Frame(self.scroll.body, bg=C.bg)
+        self.sources_container.pack(fill="x")
+
+        self.search_row = tk.Frame(self.scroll.body, bg=C.bg)
+        tk.Label(self.search_row, text="Поиск по источнику:", bg=C.bg, fg=C.muted, font=font(10)).pack(
+            side="left", padx=(0, 8)
+        )
+        self.search_entry = make_entry(self.search_row, self.query, width=38)
+        self.search_entry.pack(side="left")
+        make_button(
+            self.search_row, "Сбросить", self._clear_query, kind="secondary", size=9, padx=10, pady=5,
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            self.search_row, textvariable=self._info_var, bg=C.bg, fg=C.muted, font=font(9),
+        ).pack(side="right")
+
+        self.items_container = tk.Frame(self.scroll.body, bg=C.bg)
+        self.items_container.pack(fill="x")
+        self.query.trace_add("write", lambda *_args: self._on_query_changed())
+
+    def on_show(self):
+        self.refresh()
+        self.scroll.scroll_to_top()
+
+    def _clear_query(self):
+        self.query.set("")
+
+    def _on_query_changed(self):
+        if not hasattr(self, "items_container"):
+            return
+        self._limit = self.PAGE_SIZE
+        self._render_items()
+
+    def _ensure_selection(self):
+        ids = [s["id"] for s in self.app.store.sources]
+        if self.selected_id not in ids:
+            self.selected_id = ids[0] if ids else None
+
+    def refresh(self, force=False):
+        self._ensure_selection()
+        self._render_sources()
+        self._render_items()
+
+    def _select_source(self, source_id):
+        if self.selected_id == source_id and not self.query.get().strip():
+            self._limit = self.PAGE_SIZE
+            self._render_items()
+            return
+        self.selected_id = source_id
+        self._limit = self.PAGE_SIZE
+        if self.query.get():
+            self.query.set("")
+        self.refresh()
+
+    def _show_more(self):
+        self._limit += self.PAGE_SIZE
+        self._render_items()
+
+    @staticmethod
+    def _source_status(source):
+        status = source.get("status")
+        if status == "loading":
+            return "Загрузка…", C.blue
+        if status == "ok":
+            return "Загружен", C.green
+        if status == "error":
+            return "Ошибка", C.red
+        return "Не обновлялся", C.muted
+
+    def _render_sources(self):
+        for child in self.sources_container.winfo_children():
+            child.destroy()
+        sources = list(self.app.store.sources)
+        if not sources:
+            box = tk.Frame(self.sources_container, bg=C.bg)
+            box.pack(pady=(38, 24), padx=20)
+            tk.Label(box, text="JSON-источники не подключены", bg=C.bg, fg=C.text, font=font(18, "bold")).pack()
+            tk.Label(
+                box,
+                text="Добавьте ссылку на JSON-фид или файл .json — лаунчер покажет записи источника, "
+                     "а нужную ссылку можно будет сразу отправить в загрузки.",
+                bg=C.bg, fg=C.muted, font=font(10), justify="center", wraplength=540,
+            ).pack(pady=(6, 16))
+            make_button(box, "+ Добавить источник", self.app.open_add_source, kind="primary").pack()
+            self._build_format_hint(self.sources_container)
+            return
+
+        head = tk.Frame(self.sources_container, bg=C.bg)
+        head.pack(fill="x", pady=(0, 8), padx=(0, 12))
+        tk.Label(
+            head, text="Подключённые источники · {}".format(len(sources)),
+            bg=C.bg, fg=C.muted, font=font(9),
+        ).pack(side="left")
+        for source in sources:
+            self._build_source_card(source)
+
+    def _build_format_hint(self, parent):
+        hint = tk.Frame(
+            parent, bg=C.card, highlightthickness=1, highlightbackground=C.border, padx=16, pady=12,
+        )
+        hint.pack(fill="x", padx=(0, 12), pady=(0, 10))
+        tk.Label(
+            hint, text="Формат JSON (как Download Sources в Hydra Launcher):",
+            bg=C.card, fg=C.text, font=font(10, "bold"), anchor="w",
+        ).pack(anchor="w")
+        example = (
+            "{\n"
+            "  \"name\": \"Мой источник\",\n"
+            "  \"downloads\": [\n"
+            "    { \"title\": \"Название игры\",\n"
+            "      \"uris\": [\"magnet:?xt=urn:btih:...\"],\n"
+            "      \"uploadDate\": \"2026-01-01T00:00:00.000Z\",\n"
+            "      \"fileSize\": \"1.50 GB\" }\n"
+            "  ]\n"
+            "}"
+        )
+        tk.Label(
+            hint, text=example, bg=C.panel, fg=C.muted, font=font(8),
+            anchor="w", justify="left", padx=12, pady=8,
+        ).pack(fill="x", pady=(8, 6))
+        tk.Label(
+            hint,
+            text="Также подойдут массив записей в корне или поля-синонимы (items/games, urls/links, url/magnet). "
+                 "Ссылки magnet и .torrent добавляются в загрузки, остальные http(s)-ссылки открываются в браузере.",
+            bg=C.card, fg=C.dim, font=font(8), anchor="w", justify="left", wraplength=700,
+        ).pack(anchor="w")
+
+    def _build_source_card(self, source):
+        source_id = source["id"]
+        selected = source_id == self.selected_id
+        card = tk.Frame(
+            self.sources_container, bg=C.card, highlightthickness=1,
+            highlightbackground=C.accent if selected else C.border, padx=14, pady=11,
+        )
+        card.pack(fill="x", padx=(0, 12), pady=(0, 8))
+
+        top = tk.Frame(card, bg=C.card)
+        top.pack(fill="x")
+        status_text, status_color = self._source_status(source)
+        tk.Label(top, text=status_text, bg=C.card, fg=status_color, font=font(9, "bold")).pack(side="right")
+        tk.Label(
+            top, text=source.get("name") or "JSON-источник", bg=C.card, fg=C.text,
+            font=font(12, "bold"), anchor="w", justify="left", wraplength=430,
+        ).pack(side="left")
+        type_text = "JSON URL" if source.get("kind") == "url" else "JSON файл"
+        tk.Label(
+            top, text=type_text, bg=C.card_alt, fg=C.muted, font=font(8), padx=8, pady=2,
+        ).pack(side="left", padx=(10, 0))
+
+        tk.Label(
+            card, text=shorten_path(source.get("url", ""), 96), bg=C.card, fg=C.dim,
+            font=font(8), anchor="w", justify="left",
+        ).pack(fill="x", pady=(5, 0))
+
+        meta = "Записей: {}  ·  Обновлён: {}".format(
+            int(source.get("count") or 0), source.get("updated_at") or "—"
+        )
+        if source.get("skipped"):
+            meta += "  ·  пропущено записей: {}".format(int(source.get("skipped") or 0))
+        tk.Label(card, text=meta, bg=C.card, fg=C.muted, font=font(9), anchor="w").pack(fill="x", pady=(5, 0))
+
+        if source.get("error"):
+            tk.Label(
+                card, text="Ошибка: {}".format(source["error"]), bg=C.card, fg=C.red, font=font(9),
+                anchor="w", justify="left", wraplength=660,
+            ).pack(fill="x", pady=(4, 0))
+
+        actions = tk.Frame(card, bg=C.card)
+        actions.pack(fill="x", pady=(9, 0))
+        if selected:
+            tk.Label(actions, text="Выбран — записи ниже", bg=C.card, fg=C.green, font=font(9, "bold")).pack(
+                side="left", padx=(0, 12)
+            )
+        else:
+            make_button(
+                actions, "Открыть записи", lambda sid=source_id: self._select_source(sid),
+                kind="secondary", size=9, padx=11, pady=5,
+            ).pack(side="left", padx=(0, 8))
+
+        refresh_btn = make_button(
+            actions, "Загрузка…" if source.get("status") == "loading" else "Обновить",
+            lambda sid=source_id: self.app.sync_source(sid),
+            kind="secondary", size=9, padx=11, pady=5,
+        )
+        if source.get("status") == "loading":
+            refresh_btn.configure(state="disabled")
+        refresh_btn.pack(side="left", padx=(0, 8))
+        make_button(
+            actions, "Удалить", lambda sid=source_id: self.app.delete_source_by_id(sid),
+            kind="danger", size=9, padx=11, pady=5,
+        ).pack(side="left")
+
+    def _render_items(self):
+        for child in self.items_container.winfo_children():
+            child.destroy()
+        source = self.app.store.get_source(self.selected_id) if self.selected_id else None
+        if source is None:
+            if self._search_packed:
+                self.search_row.pack_forget()
+                self._search_packed = False
+            self._info_var.set("")
+            return
+        if not self._search_packed:
+            self.search_row.pack(fill="x", padx=(0, 12), pady=(8, 10), before=self.items_container)
+            self._search_packed = True
+
+        items = self.app.store.load_source_items(source["id"])
+        query = self.query.get().strip()
+        query_low = query.casefold()
+        if query_low:
+            filtered = []
+            for index, item in enumerate(items):
+                haystack = "{} {}".format(item.get("title") or "", item.get("description") or "").casefold()
+                if query_low in haystack:
+                    filtered.append((index, item))
+        else:
+            filtered = list(enumerate(items))
+
+        total = len(items)
+        matched = len(filtered)
+        if total:
+            shown_count = min(self._limit, matched)
+            self._info_var.set("Показано {} из {}  ·  всего в источнике {}".format(shown_count, matched, total))
+        else:
+            self._info_var.set("")
+
+        status = source.get("status")
+        if not items:
+            if status == "loading":
+                self._build_message("Загрузка JSON-источника…", C.blue)
+            elif status == "error":
+                self._build_message(
+                    "Не удалось загрузить источник:\n{}".format(source.get("error") or "неизвестная ошибка"),
+                    C.red, button_text="Повторить", command=lambda sid=source["id"]: self.app.sync_source(sid),
+                )
+            elif status == "never":
+                self._build_message(
+                    "Источник ещё не загружен. Нажмите «Обновить», чтобы получить список записей.",
+                    C.muted, button_text="Загрузить сейчас", command=lambda sid=source["id"]: self.app.sync_source(sid),
+                )
+            else:
+                self._build_message("В этом источнике пока нет записей.", C.muted)
+            return
+
+        if not filtered:
+            self._build_message(
+                "По запросу «{}» ничего не найдено.".format(query),
+                C.muted, button_text="Сбросить поиск", command=self._clear_query,
+            )
+            return
+
+        shown = filtered[:self._limit]
+        for index, item in shown:
+            self._build_item_card(source, index, item)
+
+        remaining = matched - len(shown)
+        if remaining > 0:
+            row = tk.Frame(self.items_container, bg=C.bg)
+            row.pack(fill="x", padx=(0, 12), pady=(2, 14))
+            make_button(
+                row,
+                "Показать ещё {} (осталось {})".format(min(self.PAGE_SIZE, remaining), remaining),
+                self._show_more, kind="secondary",
+            ).pack()
+
+    def _build_message(self, text, color, button_text=None, command=None):
+        box = tk.Frame(self.items_container, bg=C.bg)
+        box.pack(fill="x", padx=(0, 12), pady=22)
+        tk.Label(
+            box, text=text, bg=C.bg, fg=color, font=font(10), justify="center", wraplength=640,
+        ).pack()
+        if button_text and command:
+            make_button(box, button_text, command, kind="secondary").pack(pady=(12, 0))
+
+    def _build_item_card(self, source, index, item):
+        card = tk.Frame(
+            self.items_container, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+            padx=14, pady=11,
+        )
+        card.pack(fill="x", padx=(0, 12), pady=(0, 8))
+
+        right = tk.Frame(card, bg=C.card)
+        right.pack(side="right", padx=(12, 0), anchor="n")
+        make_button(
+            right, "Скачать", lambda sid=source["id"], idx=index: self.app.open_source_item(sid, idx),
+            kind="primary", size=9, padx=12, pady=6, width=9,
+        ).pack()
+
+        left = tk.Frame(card, bg=C.card)
+        left.pack(side="left", fill="both", expand=True)
+        tk.Label(
+            left, text=item.get("title") or "Без названия", bg=C.card, fg=C.text,
+            font=font(11, "bold"), anchor="w", justify="left", wraplength=500,
+        ).pack(anchor="w", fill="x")
+
+        badges = tk.Frame(left, bg=C.card)
+        badges.pack(anchor="w", fill="x", pady=(5, 0))
+        uris = item.get("uris") or []
+        has_torrent = any(is_torrent_uri(uri) for uri in uris)
+        self._badge(badges, "Торрент" if has_torrent else "Ссылки", C.green if has_torrent else C.yellow, C.card)
+        if item.get("file_size"):
+            self._badge(badges, "Размер: {}".format(item["file_size"]), C.text, C.card_alt)
+        if item.get("upload_date"):
+            self._badge(badges, str(item["upload_date"])[:10], C.muted, C.card_alt)
+        if len(uris) > 1:
+            self._badge(badges, "Ссылок: {}".format(len(uris)), C.muted, C.card_alt)
+
+        description = (item.get("description") or "").strip()
+        if description:
+            if len(description) > 180:
+                description = description[:177].rstrip() + "…"
+            tk.Label(
+                left, text=description, bg=C.card, fg=C.muted, font=font(9),
+                anchor="w", justify="left", wraplength=500,
+            ).pack(anchor="w", fill="x", pady=(5, 0))
+
+        if uris:
+            preview = shorten_path(uris[0], 76)
+            if len(uris) > 1:
+                preview += "  (+ ещё {})".format(len(uris) - 1)
+            tk.Label(
+                left, text=preview, bg=C.card, fg=C.dim, font=font(8), anchor="w", justify="left",
+            ).pack(anchor="w", fill="x", pady=(5, 0))
+
+    @staticmethod
+    def _badge(parent, text, fg, bg):
+        tk.Label(
+            parent, text=text, bg=bg, fg=fg, font=font(8), padx=7, pady=2,
+        ).pack(side="left", padx=(0, 6))
+
+
+class CatalogPage(tk.Frame):
+    """Страница «Каталог» с бесплатными играми и официальными ссылками."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=C.bg)
+        self.app = app
+        self._photo_refs = []
+
+        header = tk.Frame(self, bg=C.bg)
+        header.pack(fill="x", padx=28, pady=(22, 8))
+        tk.Label(header, text="Каталог бесплатных игр", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(
+            anchor="w"
+        )
+        tk.Label(
+            header,
+            text="Открытые и бесплатные проекты. Кнопка открывает официальный сайт в браузере.",
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left",
+        ).pack(anchor="w", pady=(3, 0))
+
+        self.scroll = ScrollableFrame(self, bg=C.bg)
+        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(8, 14))
+        for item in CATALOG:
+            self._build_card(item)
+
+    def on_show(self):
+        self.scroll.scroll_to_top()
+
+    def _build_card(self, item):
+        card = tk.Frame(
+            self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+            padx=16, pady=14,
+        )
+        card.pack(fill="x", pady=(0, 10))
+
+        left = tk.Frame(card, bg=C.card)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 14))
+        top = tk.Frame(left, bg=C.card)
+        top.pack(fill="x")
+        tk.Label(top, text=item["name"], bg=C.card, fg=C.text, font=font(13, "bold")).pack(side="left")
+        tk.Label(
+            top, text=item["genre"], bg=C.accent_soft, fg=C.text, font=font(8),
+            padx=8, pady=2,
+        ).pack(side="left", padx=(10, 0))
+        tk.Label(
+            left, text=item["description"], bg=C.card, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=500,
+        ).pack(anchor="w", fill="x", pady=(7, 5))
+        tk.Label(left, text=item["license"], bg=C.card, fg=C.green, font=font(8), anchor="w").pack(anchor="w")
+
+        right = tk.Frame(card, bg=C.card)
+        right.pack(side="right", anchor="n")
+        make_button(
+            right, "Открыть сайт", lambda url=item["url"], name=item["name"]: self._open(url, name),
+            kind="secondary", width=13, padx=10, pady=6,
+        ).pack()
+
+    def _open(self, url, name):
+        try:
+            webbrowser.open(url)
+            self.app.set_status("Открыта страница: {}".format(name), temp=True)
+        except Exception as exc:
+            messagebox.showerror("Не удалось открыть ссылку", "{}\n\n{}".format(url, exc), parent=self.app.root)
+
+
+class SettingsPage(tk.Frame):
+    """Страница «Настройки»."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, bg=C.bg)
+        self.app = app
+
+        header = tk.Frame(self, bg=C.bg)
+        header.pack(fill="x", padx=28, pady=(22, 8))
+        tk.Label(header, text="Настройки", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(
+            header, text="Папки загрузок, поведение торрентов и служебная информация",
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w",
+        ).pack(anchor="w", pady=(3, 0))
+
+        self.scroll = ScrollableFrame(self, bg=C.bg)
+        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(8, 14))
+        body = self.scroll.body
+
+        form = tk.Frame(
+            body, bg=C.card, highlightthickness=1, highlightbackground=C.border, padx=20, pady=18,
+        )
+        form.pack(fill="x", padx=(0, 12))
+        form.grid_columnconfigure(1, weight=1)
+
+        self.download_var = tk.StringVar()
+        self.auto_add_var = tk.BooleanVar()
+        self.external_var = tk.BooleanVar()
+
+        tk.Label(form, text="Папка загрузок", bg=C.card, fg=C.muted, font=font(10)).grid(
+            row=0, column=0, sticky="w", padx=(0, 14), pady=6
+        )
+        folder_row = tk.Frame(form, bg=C.card)
+        folder_row.grid(row=0, column=1, sticky="ew", pady=6)
+        self.download_entry = make_entry(folder_row, self.download_var)
+        self.download_entry.pack(side="left", fill="x", expand=True)
+        make_button(folder_row, "Обзор…", self._browse_download_dir, kind="secondary", padx=10, pady=5).pack(
+            side="left", padx=(8, 0)
+        )
+
+        make_checkbutton(
+            form, "Автоматически добавлять игру в библиотеку после завершения загрузки",
+            self.auto_add_var, bg=C.card,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(12, 2))
+
+        make_checkbutton(
+            form, "Автоматически открывать ссылку во внешнем торрент-клиенте, если libtorrent недоступен",
+            self.external_var, bg=C.card,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 8))
+
+        tk.Frame(form, bg=C.border, height=1).grid(row=3, column=0, columnspan=2, sticky="ew", pady=12)
+
+        self.engine_info = tk.Label(
+            form, text="", bg=C.card, fg=C.text, font=font(9), anchor="w", justify="left", wraplength=680,
+        )
+        self.engine_info.grid(row=4, column=0, columnspan=2, sticky="w", pady=3)
+        self.pillow_info = tk.Label(form, text="", bg=C.card, fg=C.text, font=font(9), anchor="w", justify="left")
+        self.pillow_info.grid(row=5, column=0, columnspan=2, sticky="w", pady=3)
+        self.data_info = tk.Label(form, text="", bg=C.card, fg=C.text, font=font(9), anchor="w", justify="left")
+        self.data_info.grid(row=6, column=0, columnspan=2, sticky="w", pady=3)
+
+        info_buttons = tk.Frame(form, bg=C.card)
+        info_buttons.grid(row=7, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        make_button(info_buttons, "Открыть папку данных", self.app.open_data_folder, kind="secondary", size=9, padx=10, pady=5).pack(
+            side="left", padx=(0, 8)
+        )
+        make_button(info_buttons, "Открыть папку загрузок", self.app.open_download_folder, kind="secondary", size=9, padx=10, pady=5).pack(
+            side="left"
+        )
+
+        tk.Label(
+            body,
+            text=(
+                "Необязательные компоненты (устанавливаются вручную):\n"
+                "  pip install libtorrent   — встроенный торрент-движок;\n"
+                "  pip install Pillow       — обложки JPG/BMP/WebP (PNG и GIF работают без неё).\n"
+                "Без libtorrent лаунчер передаёт magnet и .torrent внешнему торрент-клиенту Windows."
+            ),
+            bg=C.bg, fg=C.dim, font=font(9), anchor="w", justify="left", wraplength=660,
+        ).pack(fill="x", padx=(0, 12), pady=(14, 8))
+
+        save_row = tk.Frame(body, bg=C.bg)
+        save_row.pack(fill="x", padx=(0, 12), pady=(2, 10))
+        make_button(save_row, "Сохранить настройки", self._save, kind="primary", padx=18).pack(side="left")
+
+    def on_show(self):
+        settings = self.app.store.settings
+        self.download_var.set(settings.get("download_dir", ""))
+        self.auto_add_var.set(bool(settings.get("auto_add_downloads", True)))
+        self.external_var.set(bool(settings.get("external_fallback", True)))
+        self._update_info()
+        self.scroll.scroll_to_top()
+
+    def _update_info(self):
+        engine = self.app.engine
+        if engine.available:
+            version = " {}".format(engine.version) if engine.version else ""
+            self.engine_info.configure(text="libtorrent: подключён{}".format(version), fg=C.green)
+        else:
+            self.engine_info.configure(
+                text="libtorrent: {} — используется внешний торрент-клиент.  Подробности: %APPDATA%\\SunshineLauncher\\launcher.log".format(
+                    engine_failure_reason(engine.error, limit=320)
+                ),
+                fg=C.yellow,
+            )
+        if HAS_PIL:
+            self.pillow_info.configure(text="Pillow: установлен — поддерживаются JPG, BMP, WebP", fg=C.green)
+        else:
+            self.pillow_info.configure(text="Pillow: не установлен — обложки PNG и GIF", fg=C.muted)
+        self.data_info.configure(text="Папка данных: {}".format(self.app.store.data_dir), fg=C.muted)
+
+    def _browse_download_dir(self):
+        initial = self.download_var.get().strip()
+        if not os.path.isdir(initial):
+            initial = os.path.expanduser("~")
+        path = filedialog.askdirectory(parent=self, title="Выберите папку загрузок", initialdir=initial)
+        if path:
+            self.download_var.set(os.path.abspath(path))
+
+    def _save(self):
+        folder = self.download_var.get().strip()
+        if not folder:
+            messagebox.showerror("Не указана папка", "Укажите папку загрузок.", parent=self.app.root)
+            return
+        folder = os.path.abspath(os.path.expanduser(folder))
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Не удалось создать папку", "{}\n\n{}".format(folder, exc), parent=self.app.root)
+            return
+        self.download_var.set(folder)
+        self.app.store.save_settings({
+            "download_dir": folder,
+            "auto_add_downloads": bool(self.auto_add_var.get()),
+            "external_fallback": bool(self.external_var.get()),
+        })
+        self.app.set_status("Настройки сохранены", temp=True)
+        self._update_info()
+
+
+# --------------------------------------------------------------------- приложение
+
+class LauncherApp:
+    """Главное окно и связка UI <-> хранилище <-> торрент-движок."""
+
+    def __init__(self, root, store=None):
+        self.root = root
+        self.store = store or LauncherStore()
+        self.engine = TorrentEngine()
+        if not self.engine.available:
+            log_message(
+                self.store,
+                "libtorrent недоступен, используется внешний торрент-клиент. Причина: {}".format(
+                    self.engine.error or "неизвестная ошибка"
+                ),
+            )
+        self._closing = False
+        self._tick_job = None
+        self._status_job = None
+        self._page = None
+        self._pages = {}
+        self._nav = {}
+        self._nav_downloads_text = ""
+        self._icon = None
+        self._source_queue = queue.Queue()
+
+        init_styles(self.root)
+        self._build_window()
+        self._build_sidebar()
+        self._build_main()
+        self._bind_shortcuts()
+
+        self._restore_engine_tasks()
+        self.show_page("library")
+        self._update_nav_badges()
+        self._tick()
+
+    # ------------------------------------------------------------------ окно
+    def _build_window(self):
+        self.root.title(APP_NAME)
+        self.root.configure(bg=C.bg)
+        self.root.minsize(960, 600)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        try:
+            self._icon = self._make_icon()
+            self.root.iconphoto(True, self._icon)
+        except Exception:
+            self._icon = None
+        self._apply_geometry(self.store.settings.get("geometry") or "1120x680")
+
+    def _make_icon(self):
+        icon = tk.PhotoImage(width=32, height=32)
+        icon.put(C.accent, to=(0, 0, 32, 32))
+        icon.put(C.accent_soft, to=(5, 5, 27, 27))
+        icon.put(C.yellow, to=(11, 11, 21, 21))
+        return icon
+
+    def _apply_geometry(self, geometry):
+        width, height, x, y = 1120, 680, None, None
+        if geometry and GEOMETRY_RE.match(geometry):
+            try:
+                size_part = geometry.split("+")[0].split("-")[0]
+                width, height = [int(v) for v in size_part.lower().split("x")]
+                offsets = re.findall(r"[+-]\d+", geometry[len(size_part):])
+                if len(offsets) == 2:
+                    x, y = int(offsets[0]), int(offsets[1])
+            except Exception:
+                width, height, x, y = 1120, 680, None, None
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        width = max(960, min(width, sw - 20))
+        height = max(600, min(height, sh - 80))
+        if x is None or y is None:
+            x = max(0, (sw - width) // 2)
+            y = max(0, (sh - height) // 2 - 20)
+        x = max(0, min(x, sw - width - 8))
+        y = max(0, min(y, sh - height - 48))
+        self.root.geometry("{}x{}+{}+{}".format(width, height, x, y))
+
+    def _build_sidebar(self):
+        sidebar = tk.Frame(self.root, bg=C.sidebar, width=216)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        self.sidebar = sidebar
+
+        brand = tk.Frame(sidebar, bg=C.sidebar)
+        brand.pack(fill="x", padx=20, pady=(22, 16))
+        tk.Label(brand, text="SUNSHINE", bg=C.sidebar, fg=C.text, font=font(17, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(brand, text="GAME LAUNCHER", bg=C.sidebar, fg=C.accent, font=font(8, "bold"), anchor="w").pack(
+            anchor="w", pady=(2, 0)
+        )
+        tk.Frame(sidebar, bg=C.border, height=1).pack(fill="x", padx=16, pady=(0, 12))
+
+        nav_items = [
+            ("library", "Библиотека"),
+            ("downloads", "Загрузки"),
+            ("sources", "Источники"),
+            ("catalog", "Каталог"),
+            ("settings", "Настройки"),
+        ]
+        for key, title in nav_items:
+            item = tk.Frame(sidebar, bg=C.sidebar)
+            item.pack(fill="x", padx=12, pady=3)
+            bar = tk.Frame(item, width=3, bg=C.sidebar)
+            bar.pack(side="left", fill="y")
+            btn = tk.Button(
+                item, text=title, anchor="w", command=lambda k=key: self.show_page(k),
+                bg=C.sidebar, fg=C.muted, activebackground=C.card, activeforeground=C.text,
+                relief="flat", overrelief="flat", bd=0, highlightthickness=0,
+                padx=12, pady=9, font=font(11), cursor="hand2",
+            )
+            btn.pack(side="left", fill="x", expand=True)
+            item.bind("<Enter>", lambda _e, k=key: self._nav_hover(k, True))
+            item.bind("<Leave>", lambda _e, k=key: self._nav_hover(k, False))
+            btn.bind("<Enter>", lambda _e, k=key: self._nav_hover(k, True))
+            btn.bind("<Leave>", lambda _e, k=key: self._nav_hover(k, False))
+            self._nav[key] = (item, bar, btn)
+
+        bottom = tk.Frame(sidebar, bg=C.sidebar)
+        bottom.pack(side="bottom", fill="x", padx=18, pady=16)
+        tk.Frame(bottom, bg=C.border, height=1).pack(fill="x", pady=(0, 12))
+        if self.engine.available:
+            version = " {}".format(self.engine.version) if self.engine.version else ""
+            engine_text = "Движок: libtorrent{}".format(version)
+            engine_color = C.green
+        else:
+            engine_text = "Движок: внешний торрент-клиент"
+            engine_color = C.yellow
+        tk.Label(
+            bottom, text=engine_text, bg=C.sidebar, fg=engine_color, font=font(9, "bold"),
+            anchor="w", justify="left", wraplength=180,
+        ).pack(anchor="w")
+        if not self.engine.available:
+            tk.Label(
+                bottom,
+                text="libtorrent: {}".format(engine_failure_reason(self.engine.error, limit=110)),
+                bg=C.sidebar, fg=C.dim, font=font(8), anchor="w", justify="left", wraplength=180,
+            ).pack(anchor="w", pady=(3, 0))
+        tk.Label(
+            bottom, text="Версия {} · Python 3.8 / Windows 7+".format(__version__),
+            bg=C.sidebar, fg=C.dim, font=font(8), anchor="w", justify="left", wraplength=180,
+        ).pack(anchor="w", pady=(6, 0))
+
+    def _nav_hover(self, key, entering):
+        if key == self._page:
+            return
+        item, _bar, btn = self._nav[key]
+        if entering:
+            item.configure(bg=C.card_hover)
+            btn.configure(bg=C.card_hover, fg=C.text)
+        else:
+            item.configure(bg=C.sidebar)
+            btn.configure(bg=C.sidebar, fg=C.muted)
+
+    def _build_main(self):
+        main = tk.Frame(self.root, bg=C.bg)
+        main.pack(side="left", fill="both", expand=True)
+        main.grid_rowconfigure(0, weight=1)
+        main.grid_columnconfigure(0, weight=1)
+        self.page_container = tk.Frame(main, bg=C.bg)
+        self.page_container.grid(row=0, column=0, sticky="nsew")
+        self.page_container.grid_rowconfigure(0, weight=1)
+        self.page_container.grid_columnconfigure(0, weight=1)
+
+        self.status_var = tk.StringVar(value="Готово")
+        status = tk.Label(
+            main, textvariable=self.status_var, bg=C.sidebar, fg=C.muted,
+            font=font(9), anchor="w", padx=16, pady=5,
+        )
+        status.grid(row=1, column=0, sticky="ew")
+
+        self.library_page = LibraryPage(self.page_container, self)
+        self.downloads_page = DownloadsPage(self.page_container, self)
+        self.sources_page = SourcesPage(self.page_container, self)
+        self.catalog_page = CatalogPage(self.page_container, self)
+        self.settings_page = SettingsPage(self.page_container, self)
+        self._pages = {
+            "library": self.library_page,
+            "downloads": self.downloads_page,
+            "sources": self.sources_page,
+            "catalog": self.catalog_page,
+            "settings": self.settings_page,
+        }
+        for page in self._pages.values():
+            page.grid(row=0, column=0, sticky="nsew")
+
+    def _bind_shortcuts(self):
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.root.bind("<Control-t>", lambda _e: self.open_add_torrent())
+        self.root.bind("<Control-n>", lambda _e: self.open_add_game())
+        self.root.bind("<Control-j>", lambda _e: self.open_add_source())
+        self.root.bind("<F5>", lambda _e: self._refresh_current_page())
+
+    def _refresh_current_page(self):
+        page = self._pages.get(self._page)
+        if page is not None and hasattr(page, "on_show"):
+            page.on_show()
+
+    def _on_mousewheel(self, event):
+        try:
+            widget = self.root.winfo_containing(event.x_root, event.y_root)
+        except Exception:
+            return
+        while widget is not None:
+            if isinstance(widget, ScrollableFrame):
+                widget.scroll(event.delta)
+                return
+            try:
+                widget = widget.master
+            except Exception:
+                return
+
+    # ------------------------------------------------------------------ навигация / статус
+    def show_page(self, name):
+        page = self._pages.get(name)
+        if page is None:
+            return
+        self._page = name
+        for key, (item, bar, btn) in self._nav.items():
+            if key == name:
+                item.configure(bg=C.card)
+                bar.configure(bg=C.accent)
+                btn.configure(bg=C.card, fg=C.text, font=font(11, "bold"))
+            else:
+                item.configure(bg=C.sidebar)
+                bar.configure(bg=C.sidebar)
+                btn.configure(bg=C.sidebar, fg=C.muted, font=font(11))
+        page.tkraise()
+        if hasattr(page, "on_show"):
+            page.on_show()
+
+    def set_status(self, text, temp=False):
+        self.status_var.set(text)
+        if self._status_job is not None:
+            try:
+                self.root.after_cancel(self._status_job)
+            except Exception:
+                pass
+            self._status_job = None
+        if temp:
+            self._status_job = self.root.after(6000, self._reset_status)
+
+    def _reset_status(self):
+        self._status_job = None
+        self.status_var.set("Готово")
+
+    def _update_nav_badges(self):
+        count = 0
+        for task in self.store.downloads:
+            if task.get("game_id"):
+                continue
+            if task.get("status") in ("downloading", "queued", "paused"):
+                count += 1
+            elif task.get("mode") == "external" and task.get("status") == "external":
+                count += 1
+        text = "Загрузки  ·  {}".format(count) if count else "Загрузки"
+        if text != self._nav_downloads_text:
+            self._nav_downloads_text = text
+            entry = self._nav.get("downloads")
+            if entry:
+                entry[2].configure(text=text)
+
+    # ------------------------------------------------------------------ библиотека
+    def _find_game(self, game_id):
+        return self.store.get_game(game_id)
+
+    def open_add_game(self):
+        dialog = AddGameDialog(self.root, self.store)
+        data = dialog.show(focus=dialog.title_entry)
+        if not data:
+            return
+        try:
+            game = self.store.add_game(
+                title=data["title"], exe=data["exe"], args=data["args"], workdir=data["workdir"],
+                description=data["description"], cover_source=data["cover_source"], source="manual",
+            )
+        except Exception as exc:
+            messagebox.showerror("Не удалось добавить игру", str(exc), parent=self.root)
+            return
+        self.library_page.refresh()
+        self.set_status("Игра «{}» добавлена в библиотеку".format(game["title"]), temp=True)
+
+    def edit_game_by_id(self, game_id):
+        game = self._find_game(game_id)
+        if game is None:
+            self.library_page.refresh()
+            return
+        dialog = AddGameDialog(self.root, self.store, game=game)
+        data = dialog.show(focus=dialog.title_entry)
+        if not data:
+            return
+        try:
+            updated = self.store.update_game(
+                game_id, data, cover_source=data.get("cover_source"),
+                remove_cover=bool(data.get("remove_cover")),
+            )
+        except Exception as exc:
+            messagebox.showerror("Не удалось сохранить игру", str(exc), parent=self.root)
+            return
+        self.library_page.refresh()
+        self.set_status("Игра «{}» обновлена".format(updated["title"]), temp=True)
+
+    def delete_game_by_id(self, game_id):
+        game = self._find_game(game_id)
+        if game is None:
+            return
+        if not messagebox.askyesno(
+            "Удалить игру",
+            "Удалить «{}» из библиотеки?\n\nФайлы игры на диске останутся.".format(game["title"]),
+            parent=self.root,
+        ):
+            return
+        self.store.delete_game(game_id)
+        self.library_page.refresh()
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+        self.set_status("Игра «{}» удалена из библиотеки".format(game["title"]), temp=True)
+
+    def open_game_folder(self, game_id):
+        game = self._find_game(game_id)
+        if game is None:
+            return
+        folder = os.path.dirname(game.get("exe", ""))
+        self._open_folder(folder)
+
+    def launch_game(self, game):
+        exe = game.get("exe", "")
+        if not exe or not os.path.isfile(exe):
+            messagebox.showerror(
+                "Игра не найдена",
+                "Не удалось найти файл:\n{}\n\nВозможно, игра перемещена или удалена. Измените путь в настройках игры.".format(exe),
+                parent=self.root,
+            )
+            return False
+        workdir = game.get("workdir") or os.path.dirname(exe)
+        if not os.path.isdir(workdir):
+            workdir = os.path.dirname(exe)
+        args = (game.get("args") or "").strip()
+        ext = os.path.splitext(exe)[1].lower()
+        try:
+            if ext in (".exe", ".com"):
+                command = '"{}" {}'.format(exe, args) if args else '"{}"'.format(exe)
+                subprocess.Popen(command, cwd=workdir, close_fds=True)
+            elif hasattr(os, "startfile"):
+                os.startfile(exe)
+            else:
+                subprocess.Popen([exe], cwd=workdir)
+        except Exception as exc:
+            log_error(self.store, "launch_game", exc)
+            messagebox.showerror(
+                "Не удалось запустить игру",
+                "{}\n\nФайл: {}".format(exc, exe),
+                parent=self.root,
+            )
+            return False
+        self.store.touch_game(game["id"])
+        self.set_status("Запуск: {}".format(game.get("title", "")), temp=True)
+        return True
+
+    def play_game_by_id(self, game_id):
+        game = self._find_game(game_id)
+        if game is None:
+            return
+        if self.launch_game(game):
+            self.library_page.refresh()
+
+    # ------------------------------------------------------------------ загрузки: добавление
+    def open_add_torrent(self, initial_source="", initial_name=""):
+        dialog = AddTorrentDialog(
+            self.root, self.store, self.engine.available,
+            initial_source=initial_source, initial_name=initial_name,
+        )
+        data = dialog.show(focus=dialog.link_entry)
+        if not data:
+            return
+        self._add_torrent(data)
+
+    # ------------------------------------------------------------------ JSON-источники
+    def open_add_source(self):
+        dialog = AddSourceDialog(self.root, self.store)
+        data = dialog.show(focus=dialog.location_entry)
+        if not data:
+            return
+        try:
+            source = self.store.add_source(data["name"], data["location"], data["kind"])
+        except Exception as exc:
+            messagebox.showerror("Не удалось добавить источник", str(exc), parent=self.root)
+            return
+        self.sources_page.selected_id = source["id"]
+        if self.sources_page.query.get():
+            self.sources_page.query.set("")
+        self.show_page("sources")
+        self.set_status("Источник «{}» добавлен, загружаю JSON…".format(source["name"]), temp=True)
+        self.sync_source(source["id"])
+
+    def sync_source(self, source_id, announce=True):
+        source = self.store.get_source(source_id)
+        if source is None:
+            return
+        if source.get("status") == "loading":
+            return
+        location = source.get("url", "")
+        kind = source.get("kind") or ("url" if is_http_url(location) else "file")
+        fallback_name = source.get("name") or derive_source_name(location, kind)
+        self.store.update_source(source_id, status="loading", error="")
+        self.sources_page.refresh(force=True)
+        if announce:
+            self.set_status("Загрузка источника «{}»…".format(fallback_name), temp=True)
+
+        def worker():
+            try:
+                raw = fetch_source_bytes(location, kind)
+                parsed = parse_source_bytes(
+                    {"url": location, "kind": kind}, raw, fallback_name=fallback_name
+                )
+                result = {
+                    "id": source_id,
+                    "ok": True,
+                    "name": parsed["name"],
+                    "items": parsed["items"],
+                    "skipped": parsed["skipped"],
+                }
+            except Exception as exc:
+                result = {
+                    "id": source_id,
+                    "ok": False,
+                    "error": str(exc) or exc.__class__.__name__,
+                }
+            self._source_queue.put(result)
+
+        thread = threading.Thread(target=worker, name="source-sync", daemon=True)
+        thread.start()
+
+    def sync_all_sources(self):
+        sources = list(self.store.sources)
+        if not sources:
+            self.set_status("Нет подключённых JSON-источников", temp=True)
+            return
+        started = 0
+        for source in sources:
+            if source.get("status") != "loading":
+                self.sync_source(source["id"], announce=False)
+                started += 1
+        if started:
+            self.set_status("Обновление JSON-источников запущено: {}".format(started), temp=True)
+        else:
+            self.set_status("Все источники уже обновляются", temp=True)
+
+    def _process_source_results(self):
+        changed = False
+        while True:
+            try:
+                result = self._source_queue.get_nowait()
+            except queue.Empty:
+                break
+            source_id = result.get("id")
+            source = self.store.get_source(source_id)
+            if source is None:
+                continue
+            if result.get("ok"):
+                items = result.get("items") or []
+                self.store.save_source_items(source_id, items)
+                updated = self.store.update_source(
+                    source_id,
+                    name=result.get("name") or source.get("name") or "JSON-источник",
+                    status="ok",
+                    error="",
+                    count=len(items),
+                    skipped=int(result.get("skipped") or 0),
+                    updated_at=now_text(),
+                )
+                self.set_status(
+                    "Источник «{}»: {} записей".format((updated or source).get("name", ""), len(items)),
+                    temp=True,
+                )
+            else:
+                error_text = result.get("error") or "Неизвестная ошибка"
+                self.store.update_source(source_id, status="error", error=error_text)
+                self.set_status(
+                    "Ошибка источника «{}»: {}".format(source.get("name", ""), error_text), temp=True
+                )
+            changed = True
+        if changed:
+            self.sources_page.refresh(force=True)
+
+    def delete_source_by_id(self, source_id):
+        source = self.store.get_source(source_id)
+        if source is None:
+            return
+        if not messagebox.askyesno(
+            "Удалить источник",
+            "Удалить JSON-источник «{}»?\n\nСохранённый список записей этого источника будет удалён.".format(
+                source.get("name", "")
+            ),
+            parent=self.root,
+        ):
+            return
+        self.store.delete_source(source_id)
+        if self.sources_page.selected_id == source_id:
+            self.sources_page.selected_id = None
+        self.sources_page.refresh(force=True)
+        self.set_status("Источник «{}» удалён".format(source.get("name", "")), temp=True)
+
+    def open_source_item(self, source_id, index):
+        source = self.store.get_source(source_id)
+        if source is None:
+            return
+        items = self.store.load_source_items(source_id)
+        if not (0 <= index < len(items)):
+            self.sources_page.refresh(force=True)
+            return
+        item = items[index]
+        dialog = SourceItemDialog(self.root, source, item)
+        result = dialog.show()
+        if result and result.get("action") == "download":
+            self.open_add_torrent(initial_source=result.get("uri", ""), initial_name=item.get("title", ""))
+
+    def _add_torrent(self, data):
+        task_id = uuid.uuid4().hex
+        name = data["name"]
+        save_path = data["save_path"]
+        try:
+            os.makedirs(save_path, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror(
+                "Не удалось создать папку загрузки",
+                "{}\n\n{}".format(save_path, exc),
+                parent=self.root,
+            )
+            return
+        auto_add = bool(data.get("auto_add", True))
+        opened_externally = False
+
+        if self.engine.available:
+            self.store.add_download(
+                task_id=task_id, name=name, source=data["source"], kind=data["kind"],
+                save_path=save_path, status="downloading", mode="engine", auto_add=auto_add,
+            )
+            ok = self._start_engine_task(task_id)
+            self.show_page("downloads")
+            self.downloads_page.refresh(force=True)
+            self._update_nav_badges()
+            if ok:
+                self.set_status("Загрузка добавлена: {}".format(name), temp=True)
+            else:
+                task = self.store.get_download(task_id)
+                messagebox.showerror(
+                    "Не удалось начать загрузку",
+                    (task or {}).get("error") or "Неизвестная ошибка",
+                    parent=self.root,
+                )
+            return
+
+        task = self.store.add_download(
+            task_id=task_id, name=name, source=data["source"], kind=data["kind"],
+            save_path=save_path, status="external", mode="external", auto_add=auto_add,
+        )
+        if self.store.settings.get("external_fallback", True):
+            try:
+                self._handoff_to_external(task)
+                opened_externally = True
+            except Exception as exc:
+                self.store.update_download(task_id, error=str(exc))
+                messagebox.showerror(
+                    "Не удалось открыть торрент-клиент",
+                    "{}\n\nЗадача сохранена — попробуйте кнопку «Открыть в клиенте».".format(exc),
+                    parent=self.root,
+                )
+        self.show_page("downloads")
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+        if opened_externally:
+            self.set_status("Ссылка передана во внешний торрент-клиент", temp=True)
+        else:
+            self.set_status("Задача добавлена в список загрузок", temp=True)
+
+    def _handoff_to_external(self, task):
+        open_external(task["source"], task["kind"], str(self.store.torrents_dir), task["id"])
+        self.store.update_download(task["id"], status="external", mode="external", error="")
+
+    def _start_engine_task(self, task_id):
+        task = self.store.get_download(task_id)
+        if task is None:
+            return False
+        if not self.engine.available:
+            self.store.update_download(task_id, status="error", error="libtorrent не установлен")
+            return False
+        save_path = task["save_path"]
+        try:
+            os.makedirs(save_path, exist_ok=True)
+        except OSError as exc:
+            self.store.update_download(task_id, status="error", error="Не удалось создать папку: {}".format(exc))
+            return False
+
+        kind = task.get("kind")
+        if kind == "url":
+            torrent_path = task.get("torrent_path") or ""
+            if not torrent_path or not os.path.isfile(torrent_path):
+                dest = self.store.torrents_dir / (task["id"] + ".torrent")
+                try:
+                    torrent_path = download_torrent_file(task["source"], str(dest))
+                except SourceError as exc:
+                    self.store.update_download(task_id, status="error", error=str(exc))
+                    return False
+                self.store.update_download(task_id, persist=False, torrent_path=torrent_path)
+        elif kind == "torrent":
+            source = task.get("source") or ""
+            if not os.path.isfile(source):
+                self.store.update_download(task_id, status="error", error="Файл .torrent не найден")
+                return False
+
+        task = self.store.get_download(task_id)
+        try:
+            self.engine.add(task)
+        except Exception as exc:
+            log_error(self.store, "engine.add", exc)
+            self.store.update_download(task_id, status="error", error=str(exc))
+            return False
+        return True
+
+    def _restore_engine_tasks(self):
+        if not self.engine.available:
+            return
+        for task in list(self.store.downloads):
+            if task.get("mode") == "engine" and task.get("status") in ("downloading", "queued", "paused"):
+                self._start_engine_task(task["id"])
+
+    # ------------------------------------------------------------------ загрузки: управление
+    def _task_or_none(self, task_id):
+        task = self.store.get_download(task_id)
+        if task is None:
+            self.downloads_page.refresh(force=True)
+        return task
+
+    def pause_download(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        try:
+            if not self.engine.has(task_id):
+                raise RuntimeError("Загрузка не активна")
+            self.engine.pause(task_id)
+        except Exception as exc:
+            self.set_status("Не удалось поставить на паузу: {}".format(exc), temp=True)
+            return
+        self.store.update_download(task_id, status="paused")
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+
+    def resume_download(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None or not self.engine.available:
+            return
+        try:
+            if self.engine.has(task_id):
+                self.engine.resume(task_id)
+            else:
+                self.store.update_download(task_id, status="downloading")
+                if not self._start_engine_task(task_id):
+                    self.downloads_page.refresh(force=True)
+                    return
+        except Exception as exc:
+            self.set_status("Не удалось продолжить загрузку: {}".format(exc), temp=True)
+            return
+        self.store.update_download(task_id, status="downloading", error="")
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+
+    def retry_download(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        if task.get("mode") == "engine" and self.engine.available:
+            self.engine.remove(task_id, delete_files=False)
+            self.store.update_download(task_id, status="downloading", error="")
+            ok = self._start_engine_task(task_id)
+            self.downloads_page.refresh(force=True)
+            self._update_nav_badges()
+            if not ok:
+                fresh = self.store.get_download(task_id)
+                messagebox.showerror(
+                    "Не удалось повторить загрузку",
+                    (fresh or {}).get("error") or "Неизвестная ошибка",
+                    parent=self.root,
+                )
+        else:
+            self.handoff_task(task_id)
+
+    def handoff_task(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        try:
+            self._handoff_to_external(task)
+        except Exception as exc:
+            self.store.update_download(task_id, error=str(exc))
+            self.downloads_page.refresh(force=True)
+            messagebox.showerror(
+                "Не удалось открыть торрент-клиент",
+                "{}\n\nУбедитесь, что в Windows установлен и настроен торрент-клиент (например, qBittorrent).".format(exc),
+                parent=self.root,
+            )
+            return
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+        self.set_status("Ссылка передана во внешний торрент-клиент", temp=True)
+
+    def remove_download(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        is_engine = task.get("mode") == "engine"
+        active = is_engine and task.get("status") in ("downloading", "queued", "paused")
+        delete_files = False
+        if active:
+            answer = messagebox.askyesnocancel(
+                "Удалить загрузку",
+                "Удалить загрузку «{}»?\n\nДа — удалить также скачанные файлы\nНет — оставить файлы на диске\nОтмена — ничего не делать".format(task.get("name", "")),
+                parent=self.root,
+            )
+            if answer is None:
+                return
+            delete_files = bool(answer)
+        else:
+            if not messagebox.askyesno(
+                "Удалить задачу",
+                "Убрать «{}» из списка загрузок?\n\nСкачанные файлы и добавленная в библиотеку игра останутся.".format(task.get("name", "")),
+                parent=self.root,
+            ):
+                return
+        if is_engine:
+            try:
+                self.engine.remove(task_id, delete_files=delete_files)
+            except Exception as exc:
+                log_error(self.store, "engine.remove", exc)
+        self.store.delete_download(task_id)
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+        self.set_status("Задача загрузки удалена", temp=True)
+
+    def _auto_import_finished(self, task):
+        exe = find_game_executable(task.get("save_path", ""))
+        if not exe:
+            return None
+        try:
+            game = self.store.add_game(
+                title=task.get("name") or "Скачанная игра",
+                exe=exe,
+                description="Загружено через торрент.",
+                source="torrent",
+            )
+        except Exception as exc:
+            log_error(self.store, "auto_import", exc)
+            return None
+        self.store.update_download(task["id"], game_id=game["id"])
+        self.library_page.refresh()
+        self.set_status("Игра «{}» добавлена в библиотеку".format(game["title"]), temp=True)
+        return game
+
+    def import_finished_task(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        game = self._auto_import_finished(task)
+        if game is None:
+            messagebox.showinfo(
+                "Не удалось найти игру автоматически",
+                "В папке загрузки не найден исполняемый файл игры.\nВыберите папку с игрой вручную в следующем окне.",
+                parent=self.root,
+            )
+            self.import_task_from_folder(task_id)
+            return
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+
+    def import_task_from_folder(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        initial = task.get("save_path") or ""
+        if not os.path.isdir(initial):
+            initial = self.store.settings.get("download_dir", "")
+            if not os.path.isdir(initial):
+                initial = os.path.expanduser("~")
+        folder = filedialog.askdirectory(
+            parent=self.root, title="Выберите папку со скачанной игрой", initialdir=initial
+        )
+        if not folder:
+            return
+        exe = find_game_executable(folder)
+        if not exe:
+            messagebox.showerror(
+                "Игра не найдена",
+                "В выбранной папке не найден исполняемый файл игры (.exe).\n\n"
+                "Попробуйте выбрать папку глубже или добавьте игру вручную через «Добавить игру».",
+                parent=self.root,
+            )
+            return
+        try:
+            game = self.store.add_game(
+                title=task.get("name") or "Скачанная игра",
+                exe=exe,
+                description="Загружено через торрент.",
+                source="torrent",
+            )
+        except Exception as exc:
+            messagebox.showerror("Не удалось добавить игру", str(exc), parent=self.root)
+            return
+        self.store.update_download(task_id, game_id=game["id"])
+        self.library_page.refresh()
+        self.downloads_page.refresh(force=True)
+        self._update_nav_badges()
+        self.set_status("Игра «{}» добавлена в библиотеку".format(game["title"]), temp=True)
+
+    def play_task_game(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        game = self.store.get_game(task.get("game_id") or "")
+        if game is None:
+            self.store.update_download(task_id, game_id=None)
+            self.downloads_page.refresh(force=True)
+            self._update_nav_badges()
+            messagebox.showinfo(
+                "Игра не найдена",
+                "Эта игра была удалена из библиотеки. Добавьте её снова из папки загрузки.",
+                parent=self.root,
+            )
+            return
+        if self.launch_game(game):
+            self.downloads_page.refresh(force=True)
+
+    def open_task_folder(self, task_id):
+        task = self._task_or_none(task_id)
+        if task is None:
+            return
+        folder = task.get("save_path", "")
+        if not folder:
+            return
+        if not os.path.isdir(folder):
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError as exc:
+                messagebox.showerror("Папка не найдена", "{}\n\n{}".format(folder, exc), parent=self.root)
+                return
+        self._open_folder(folder)
+
+    def open_download_folder(self):
+        folder = self.store.settings.get("download_dir", "")
+        if not folder:
+            return
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Не удалось открыть папку", "{}\n\n{}".format(folder, exc), parent=self.root)
+            return
+        self._open_folder(folder)
+
+    def open_data_folder(self):
+        self._open_folder(str(self.store.data_dir))
+
+    def _open_folder(self, folder):
+        if not folder:
+            return
+        if not os.path.isdir(folder):
+            messagebox.showinfo("Папка не найдена", "Папка не существует:\n{}".format(folder), parent=self.root)
+            return
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(folder)
+            else:
+                webbrowser.open("file://" + folder)
+        except Exception as exc:
+            messagebox.showerror("Не удалось открыть папку", "{}\n\n{}".format(folder, exc), parent=self.root)
+
+    # ------------------------------------------------------------------ фоновое обновление
+    def _tick(self):
+        if self._closing:
+            return
+        try:
+            self._sync_engine()
+            self._process_source_results()
+            self.downloads_page.refresh(force=False)
+            self._update_nav_badges()
+        except Exception as exc:
+            log_error(self.store, "tick", exc)
+        if not self._closing:
+            self._tick_job = self.root.after(700, self._tick)
+
+    def _sync_engine(self):
+        if not self.engine.available:
+            return
+        statuses = self.engine.poll()
+        if not statuses:
+            return
+        for task_id, state in statuses.items():
+            task = self.store.get_download(task_id)
+            if task is None:
+                continue
+            if task.get("status") in ("finished", "error"):
+                continue
+            if task.get("status") == "paused" and not state.get("error"):
+                self.store.update_download(
+                    task_id, persist=False,
+                    progress=state["progress"], total_bytes=state["total_bytes"],
+                    done_bytes=state["done_bytes"], peers=state["peers"],
+                )
+                continue
+
+            if state.get("error"):
+                self.store.update_download(
+                    task_id, status="error", error=state["error"],
+                    download_rate=0, upload_rate=0, persist=True,
+                )
+                self.downloads_page.refresh(force=True)
+                self._update_nav_badges()
+                self.set_status("Ошибка загрузки: {}".format(task.get("name", "")), temp=True)
+                continue
+
+            updates = {
+                "progress": state["progress"],
+                "total_bytes": state["total_bytes"],
+                "done_bytes": state["done_bytes"],
+                "download_rate": state["download_rate"],
+                "upload_rate": state["upload_rate"],
+                "peers": state["peers"],
+            }
+            if state.get("name"):
+                updates["name"] = state["name"]
+
+            if state.get("finished"):
+                updates.update(status="finished", progress=1.0, download_rate=0, upload_rate=0, error="")
+                self.store.update_download(task_id, persist=True, **updates)
+                fresh = self.store.get_download(task_id)
+                if fresh and fresh.get("auto_add", True) and not fresh.get("game_id"):
+                    game = self._auto_import_finished(fresh)
+                    if game is None:
+                        self.set_status(
+                            "Загрузка завершена: {} (игра не найдена автоматически — нажмите «Добавить в библиотеку»)".format(
+                                fresh.get("name", "")
+                            ),
+                            temp=True,
+                        )
+                else:
+                    self.set_status("Загрузка завершена: {}".format((fresh or {}).get("name", "")), temp=True)
+                self.downloads_page.refresh(force=True)
+                self._update_nav_badges()
+            else:
+                self.store.update_download(task_id, persist=False, **updates)
+
+    # ------------------------------------------------------------------ закрытие
+    def _on_close(self):
+        if self._closing:
+            return
+        active = [
+            t for t in self.store.downloads
+            if t.get("mode") == "engine" and t.get("status") in ("downloading", "queued")
+        ]
+        if active:
+            if not messagebox.askyesno(
+                "Выход",
+                "Есть активные загрузки ({}). Закрыть лаунчер?\n\n"
+                "При следующем запуске незавершённые загрузки продолжатся.".format(len(active)),
+                parent=self.root,
+            ):
+                return
+        self._closing = True
+        if self._tick_job is not None:
+            try:
+                self.root.after_cancel(self._tick_job)
+            except Exception:
+                pass
+        try:
+            self.store.save_settings({"geometry": self.root.geometry()})
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass

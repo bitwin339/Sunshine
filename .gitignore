@@ -1,0 +1,10 @@
+﻿__pycache__/
+*.pyc
+*.pyo
+.venv_win7/
+.venv/
+build/
+*.spec
+Sunshine 2/build/
+Sunshine 2/*.spec
+*.log
