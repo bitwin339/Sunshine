@@ -1,0 +1,22 @@
+{
+  "name": "Пример JSON-источника",
+  "downloads": [
+    {
+      "title": "Example Game (демо-запись)",
+      "uris": [
+        "magnet:?xt=urn:btih:0000000000000000000000000000000000000000&dn=Example%20Game"
+      ],
+      "uploadDate": "2026-01-01T00:00:00.000Z",
+      "fileSize": "1.50 GB"
+    },
+    {
+      "title": "Example Game — зеркало (демо-запись)",
+      "uris": [
+        "https://example.com/files/example-game.torrent",
+        "https://example.com/mirror/example-game"
+      ],
+      "uploadDate": "2026-01-02T00:00:00.000Z",
+      "fileSize": "1.50 GB"
+    }
+  ]
+}

@@ -57,6 +57,20 @@
 
 ![Добавление игры](add-game.png)
 
+### Версия 1.1.5 — Windows 11 Fluent + Hydra-сетка
+
+Отдельная версия с новым дизайном: тёмная палитра Windows 11 Mica, акцент `#60CDFF`, скруглённые кнопки и поля, а библиотека — сетка вертикальных обложек как в Hydra Launcher (бейджи коллекций, ★ избранное, ▶ запуск на обложке и карточка игры по клику). Все возможности 2.2.0 внутри. Подробности — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
+
+![Библиотека 1.1.5 — сетка как в Hydra](Sunshine%201.1.5/docs/screenshots/library.png)
+
+| Карточка игры | Ссылка Hydra Launcher |
+| :---: | :---: |
+| ![Карточка игры](Sunshine%201.1.5/docs/screenshots/game-details.png) | ![Игры по ссылке Hydra](Sunshine%201.1.5/docs/screenshots/hydra-link.png) |
+
+| Загрузки 1.1.5 | Настройки 1.1.5 |
+| :---: | :---: |
+| ![Загрузки 1.1.5](Sunshine%201.1.5/docs/screenshots/downloads.png) | ![Настройки 1.1.5](Sunshine%201.1.5/docs/screenshots/settings.png) |
+
 ### Скриншоты первой версии (v1.0.0)
 
 Первая версия в фиолетовой теме: библиотека, загрузки, JSON-источники, каталог и настройки. Отдельный exe — `dist/SunshineLauncher.exe`, установщик — `dist/inst/SunshineLauncher-Setup-1.0.0.exe`, подробности — в [`README_v1.md`](README_v1.md).
@@ -79,10 +93,11 @@
 
 ## Что это
 
-В репозитории две версии лаунчера:
+В репозитории три версии лаунчера:
 
-- **`Sunshine 2/`** — актуальная вторая версия (v2.2.0): отдельный exe, установщик, свои данные в `%APPDATA%\SunshineLauncher2`. Полное описание — в [`Sunshine 2/README.md`](Sunshine%202/README.md).
-- **корень репозитория** — первая версия (v1.0.0), её описание сохранено в [`README_v1.md`](README_v1.md). Версии можно использовать и устанавливать одновременно.
+- **`Sunshine 1.1.5/`** — версия с новым дизайном **Windows 11 Fluent** и библиотекой-сеткой **как в Hydra Launcher** (v1.1.5): отдельный exe `SunshineLauncher115.exe`, установщик, данные в `%APPDATA%\SunshineLauncher115`. Полное описание — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
+- **`Sunshine 2/`** — вторая версия (v2.2.0): классический список игр, бирюзовая тема, отдельный exe, установщик, данные в `%APPDATA%\SunshineLauncher2`. Полное описание — в [`Sunshine 2/README.md`](Sunshine%202/README.md).
+- **корень репозитория** — первая версия (v1.0.0, фиолетовая тема), её описание сохранено в [`README_v1.md`](README_v1.md). Все версии можно использовать и устанавливать одновременно.
 
 ### Возможности второй версии
 
@@ -104,10 +119,11 @@
 
 | Версия | Установщик | Портативный exe |
 | --- | --- | --- |
-| **v2.2.0 (актуальная)** | [`Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe`](Sunshine%202/dist/SunshineLauncher2-Setup-2.2.0.exe) | [`Sunshine 2/dist/SunshineLauncher2.exe`](Sunshine%202/dist/SunshineLauncher2.exe) |
-| v1.0.0 | [`dist/inst/SunshineLauncher-Setup-1.0.0.exe`](dist/inst/SunshineLauncher-Setup-1.0.0.exe) | [`dist/SunshineLauncher.exe`](dist/SunshineLauncher.exe) |
+| **v1.1.5 (Windows 11 Fluent + Hydra-сетка)** | [`Sunshine 1.1.5/dist/SunshineLauncher115-Setup-1.1.5.exe`](Sunshine%201.1.5/dist/SunshineLauncher115-Setup-1.1.5.exe) | [`Sunshine 1.1.5/dist/SunshineLauncher115.exe`](Sunshine%201.1.5/dist/SunshineLauncher115.exe) |
+| v2.2.0 (бирюзовая, список игр) | [`Sunshine 2/dist/SunshineLauncher2-Setup-2.2.0.exe`](Sunshine%202/dist/SunshineLauncher2-Setup-2.2.0.exe) | [`Sunshine 2/dist/SunshineLauncher2.exe`](Sunshine%202/dist/SunshineLauncher2.exe) |
+| v1.0.0 (фиолетовая, первая) | [`dist/inst/SunshineLauncher-Setup-1.0.0.exe`](dist/inst/SunshineLauncher-Setup-1.0.0.exe) | [`dist/SunshineLauncher.exe`](dist/SunshineLauncher.exe) |
 
-Обе версии собраны на Python 3.8.10 x64 с `libtorrent 2.0.9` и `Pillow 10.4.0`, совместимы с Windows 7 SP1 x64 и новее. Ставятся и работают независимо друг от друга.
+Все версии собраны на Python 3.8.10 x64 с `libtorrent 2.0.9` и `Pillow 10.4.0`, совместимы с Windows 7 SP1 x64 и новее. Ставятся и работают независимо друг от друга.
 
 Тихая установка:
 
@@ -118,15 +134,15 @@ SunshineLauncher2-Setup-2.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 Запуск из исходников:
 
 ```bat
-cd "Sunshine 2"
+cd "Sunshine 1.1.5"   :: или "Sunshine 2"
 python launcher.py
 ```
 
 Сборка:
 
 ```bat
-cd "Sunshine 2"
-build_win7.bat        :: собрать dist\SunshineLauncher2.exe (нужен Python 3.8.10)
+cd "Sunshine 1.1.5"   :: или "Sunshine 2"
+build_win7.bat        :: собрать exe (нужен Python 3.8.10)
 build_installer.bat   :: собрать установщик (нужен Inno Setup 6.x)
 ```
 
