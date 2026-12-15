@@ -14,7 +14,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-7%20SP1%20x64%2B-0078D6?style=flat-square&logo=windows&logoColor=white">
   <img alt="UI" src="https://img.shields.io/badge/UI-Windows%2011%20Fluent%20%2B%20Hydra-17b8c9?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-29%20passed-3ddc97?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-30%20passed-3ddc97?style=flat-square">
 </p>
 
 ---
@@ -85,7 +85,9 @@
 
 ### Если сайт защищён Cloudflare (`hydralinks.cloud` и подобные)
 
-Некоторые сайты (например, `https://hydralinks.cloud/sources/fitgirl.json`) закрыты Cloudflare-проверкой и отвечают **HTTP 403** на запросы программ. Лаунчер покажет окно **«Сайт защищён Cloudflare»** и предложит простой способ:
+Некоторые сайты (например, `https://hydralinks.cloud/sources/fitgirl.json`) закрыты Cloudflare-проверкой и отвечают **HTTP 403** на запросы программ. Для `hydralinks.cloud` лаунчер **автоматически пробует публичное зеркало фида на GitHub** (`voip1337/hydralinks-backup`, основной и через jsDelivr) — ссылка `https://hydralinks.cloud/sources/fitgirl.json` работает сразу, без ручных действий. Зеркало может немного отставать от оригинала.
+
+Если зеркало недоступно или сайт не из `hydralinks.cloud`, лаунчер покажет окно **«Сайт защищён Cloudflare»** и предложит простой способ:
 
 1. Нажмите **«Открыть в браузере»** — браузер сам пройдёт проверку и покажет JSON.
 2. На странице нажмите `Ctrl+A`, затем `Ctrl+C` — JSON скопируется в буфер обмена.
@@ -185,7 +187,7 @@ Sunshine 1.1.5/
 │   ├── theme.py                   — палитра Windows 11 Fluent
 │   ├── widgets.py                 — скруглённые кнопки, поля, чекбоксы, прогресс-бар
 │   └── gui.py                     — окно, сетка библиотеки, карточка игры и диалоги
-└── tests/test_core.py             — 29 тестов логики и синтаксиса Python 3.8
+└── tests/test_core.py             — 30 тестов логики и синтаксиса Python 3.8
 ```
 
 ---
@@ -196,7 +198,7 @@ Sunshine 1.1.5/
 python -m unittest discover -s tests -v
 ```
 
-29 тестов проходят на Python 3.8 и Python 3.14.
+30 тестов проходят на Python 3.8 и Python 3.14.
 
 ---
 

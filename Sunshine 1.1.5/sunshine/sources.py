@@ -102,11 +102,46 @@ def fetch_source_bytes(location, kind=None, timeout=30):
         except OSError as exc:
             raise SourceFetchError("Не удалось прочитать файл: {}".format(exc))
 
+    try:
+        return _fetch_http_bytes(location, timeout)
+    except SourceFetchError as original_error:
+        # Для hydralinks.cloud (закрыт Cloudflare) пробуем публичное зеркало фида на GitHub.
+        mirrors = backup_mirrors(location)
+        for mirror in mirrors:
+            try:
+                data = _fetch_http_bytes(mirror, max(10, min(timeout, 25)))
+                return data
+            except Exception:
+                continue
+        raise original_error
+
+
+def backup_mirrors(location):
+    """Публичные зеркала для hydralinks.cloud/sources/<name>.json."""
+    try:
+        parsed = urllib.parse.urlparse((location or "").strip())
+    except Exception:
+        return []
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    if host not in ("hydralinks.cloud", "www.hydralinks.cloud") or not path.startswith("/sources/"):
+        return []
+    name = path[len("/sources/"):].strip("/")
+    if not name or "/" in name or not re.match(r"^[A-Za-z0-9._-]+\.json$", name):
+        return []
+    return [
+        "https://raw.githubusercontent.com/voip1337/hydralinks-backup/main/" + name,
+        "https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/" + name,
+    ]
+
+
+def _fetch_http_bytes(location, timeout):
     request = urllib.request.Request(
         location,
         headers={
-            "User-Agent": "Mozilla/5.0 SunshineLauncher/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
             "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
         },
     )
     try:

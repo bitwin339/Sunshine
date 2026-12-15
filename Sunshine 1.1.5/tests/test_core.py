@@ -536,6 +536,15 @@ class CloudflareDetectionTests(unittest.TestCase):
         data = sources.decode_json_bytes('\ufeff{"name": "Test", "downloads": []}')
         self.assertEqual(data["name"], "Test")
 
+    def test_backup_mirrors_for_hydralinks(self):
+        mirrors = sources.backup_mirrors("https://hydralinks.cloud/sources/fitgirl.json")
+        self.assertEqual(len(mirrors), 2)
+        self.assertTrue(mirrors[0].endswith("/voip1337/hydralinks-backup/main/fitgirl.json"))
+        self.assertTrue(mirrors[1].startswith("https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/"))
+        self.assertEqual(sources.backup_mirrors("https://example.com/sources/fitgirl.json"), [])
+        self.assertEqual(sources.backup_mirrors("https://hydralinks.cloud/sources/../secret.json"), [])
+        self.assertEqual(sources.backup_mirrors("https://www.hydralinks.cloud/sources/fitgirl.json"), mirrors)
+
 
 class TorrentDownloadTests(unittest.TestCase):
     @classmethod
