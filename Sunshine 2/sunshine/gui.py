@@ -34,6 +34,13 @@ from .sources import (
     parse_feed,
     parse_source_bytes,
 )
+from .source_catalog import (
+    CATALOG,
+    catalog_entry_for_url,
+    catalog_installed_ids,
+    catalog_source_url,
+    canonical_source_url,
+)
 from .storage import LauncherStore, format_playtime
 from .theme import C, font, init_styles
 from .torrents import (
@@ -568,6 +575,81 @@ class AddTorrentDialog(BaseDialog):
             "save_path": folder,
             "auto_add": bool(self.auto_add_var.get()),
         })
+
+
+class SourceCatalogDialog(BaseDialog):
+    """Встроенный каталог публичных источников — как Explore Sources в Hydra Launcher."""
+
+    def __init__(self, parent, store, on_install):
+        super().__init__(parent, "Каталог источников", min_width=760)
+        self.store = store
+        self.on_install = on_install
+        self.count_var = tk.StringVar()
+        self.add_header(
+            "Каталог источников",
+            "Публичные JSON-источники Hydra Launcher — подключение в один клик. "
+            "Если hydralinks.cloud закрыт Cloudflare, автоматически используется публичное зеркало.",
+        )
+        tk.Label(
+            self.container, textvariable=self.count_var, bg=C.bg, fg=C.muted, font=font(9), anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+        self.scroll = ScrollableFrame(self.container, bg=C.bg)
+        try:
+            self.scroll.canvas.configure(height=400)
+        except Exception:
+            pass
+        self.scroll.pack(fill="both", expand=True)
+        self._build_rows()
+        bottom = tk.Frame(self.container, bg=C.bg)
+        bottom.pack(fill="x", pady=(12, 0))
+        make_button(bottom, "Закрыть", self.cancel, kind="secondary", padx=18).pack(side="right")
+        make_button(
+            bottom, "Открыть страницу Sources", self._open_sources, kind="primary", padx=16,
+        ).pack(side="right", padx=(0, 8))
+
+    def _open_sources(self):
+        self.ok("sources")
+
+    def _build_rows(self):
+        for child in self.scroll.body.winfo_children():
+            child.destroy()
+        installed = catalog_installed_ids(self.store.sources)
+        self.count_var.set("Подключено источников: {} из {}".format(len(installed), len(CATALOG)))
+        for entry in CATALOG:
+            card = tk.Frame(
+                self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
+                padx=14, pady=10,
+            )
+            card.pack(fill="x", pady=(0, 8))
+            right = tk.Frame(card, bg=C.card)
+            right.pack(side="right", padx=(12, 0))
+            if entry["id"] in installed:
+                tk.Label(
+                    right, text="✓ Установлен", bg=C.card, fg=C.green, font=font(9, "bold"),
+                ).pack(anchor="e", pady=6)
+            else:
+                make_button(
+                    right, "Установить", lambda e=entry: self._install(e),
+                    kind="primary", size=9, padx=16, pady=6,
+                ).pack(anchor="e")
+            left = tk.Frame(card, bg=C.card)
+            left.pack(side="left", fill="x", expand=True)
+            tk.Label(
+                left, text=entry["name"], bg=C.card, fg=C.text, font=font(11, "bold"), anchor="w",
+            ).pack(anchor="w")
+            tk.Label(
+                left, text=entry["description"], bg=C.card, fg=C.muted, font=font(9),
+                anchor="w", justify="left", wraplength=430,
+            ).pack(anchor="w", pady=(2, 0))
+
+    def _install(self, entry):
+        try:
+            source = self.on_install(entry)
+        except Exception as exc:
+            messagebox.showerror("Не удалось подключить источник", str(exc), parent=self)
+            return
+        if source is not None:
+            self._build_rows()
 
 
 class AddSourceDialog(BaseDialog):
@@ -1485,6 +1567,9 @@ class SourcesPage(tk.Frame):
         right = tk.Frame(top, bg=C.bg)
         right.pack(side="right", anchor="n")
         make_button(right, "+ Добавить источник", self.app.open_add_source, kind="primary").pack(side="right")
+        make_button(
+            right, "Каталог источников", self.app.open_source_catalog, kind="secondary",
+        ).pack(side="right", padx=(0, 8))
         make_button(right, "Обновить все", self.app.sync_all_sources, kind="secondary").pack(
             side="right", padx=(0, 8)
         )
@@ -1494,7 +1579,7 @@ class SourcesPage(tk.Frame):
         tk.Label(
             left,
             text="Источники игр в формате JSON (Hydra Launcher Download Sources): подключайте ссылки и скачивайте игры",
-            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=520,
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=330,
         ).pack(anchor="w", pady=(3, 0))
 
         self.scroll = ScrollableFrame(self, bg=C.bg)
@@ -1605,10 +1690,17 @@ class SourcesPage(tk.Frame):
                 text="Добавьте ссылку на JSON-фид или файл .json — лаунчер покажет записи источника, "
                      "а нужную ссылку можно будет сразу отправить в загрузки. "
                      "Ссылку из Hydra Launcher можно просто вставить в строку «Ссылка» сверху — "
-                     "лаунчер сразу покажет игры из неё без добавления источника.",
+                     "лаунчер сам подключит источник и покажет игры из неё.",
                 bg=C.bg, fg=C.muted, font=font(10), justify="center", wraplength=560,
             ).pack(pady=(6, 16))
-            make_button(box, "+ Добавить источник", self.app.open_add_source, kind="primary").pack()
+            buttons = tk.Frame(box, bg=C.bg)
+            buttons.pack()
+            make_button(
+                buttons, "Каталог источников", self.app.open_source_catalog, kind="primary", padx=16,
+            ).pack(side="left", padx=(0, 8))
+            make_button(
+                buttons, "+ Добавить источник", self.app.open_add_source, kind="secondary", padx=14,
+            ).pack(side="left")
             self._build_format_hint(self.sources_container)
             return
 
@@ -2739,7 +2831,7 @@ class LauncherApp:
         self._set_quick_text("")
 
     def _quick_json_source(self, link):
-        """Открывает игры по ссылке Hydra/JSON-фиду сразу, без добавления источника."""
+        """Загружает JSON-источник, сам добавляет его в Sources и открывает игры."""
         is_url = is_http_url(link)
         if not is_url:
             link = os.path.abspath(os.path.expanduser(link))
@@ -2749,10 +2841,10 @@ class LauncherApp:
                 )
                 return
         self._set_quick_text("")
-        self._open_hydra_feed(link, "url" if is_url else "file")
+        self._open_hydra_feed(link, "url" if is_url else "file", save_source=True)
 
     def _add_pasted_link_data(self, text):
-        """Показывает игры из вставленного JSON-текста без сохранения источника."""
+        """Показывает игры из вставленного JSON-текста и сохраняет его как источник Sources."""
         text = (text or "").lstrip("\ufeff").strip()
         try:
             data = decode_json_bytes(text)
@@ -2761,21 +2853,58 @@ class LauncherApp:
             messagebox.showerror("Не удалось разобрать ссылку Hydra", str(exc), parent=self.root)
             return
         self._set_quick_text("")
-        self._show_hydra_games(parsed["name"], parsed["items"], "", int(parsed.get("skipped") or 0))
+        items = parsed["items"]
+        skipped = int(parsed.get("skipped") or 0)
+        try:
+            folder = Path(self.store.data_dir) / "pasted_sources"
+            folder.mkdir(parents=True, exist_ok=True)
+            saved_path = folder / (uuid.uuid4().hex + ".json")
+            with open(str(saved_path), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            source = self.store.add_source(parsed["name"], str(saved_path), "file")
+            self.store.save_source_items(source["id"], items)
+            self.store.update_source(
+                source["id"], status="ok", error="", count=len(items), skipped=skipped,
+                updated_at=now_text(),
+            )
+            try:
+                self.sources_page.selected_id = source["id"]
+                if self.sources_page.query.get():
+                    self.sources_page.query.set("")
+                self.sources_page.refresh(force=True)
+            except Exception:
+                pass
+            self.set_status(
+                "JSON сохранён как источник «{}» · игр: {}".format(parsed["name"], len(items)), temp=True,
+            )
+        except Exception as exc:
+            log_error(self.store, "save_pasted_source", exc)
+        self._show_hydra_games(parsed["name"], items, "", skipped)
 
-    def _open_hydra_feed(self, location, kind, display_name=None):
-        """Загружает фид по ссылке Hydra в фоне и открывает окно выбора игры."""
+    def _open_hydra_feed(self, location, kind, display_name=None, save_source=False):
+        """Загружает фид по ссылке Hydra в фоне; при save_source сам добавляет его в Sources."""
         key = (location, kind)
         cached = self._hydra_cache.get(key)
         if cached is not None:
             name, items, skipped = cached
+            if save_source:
+                saved = self._save_source_from_result(location, kind, name, items, skipped)
+                if saved is not None:
+                    self.set_status(
+                        "Источник «{}» подключён · игр: {}".format(saved.get("name", ""), len(items)), temp=True,
+                    )
             self._show_hydra_games(name, items, location, skipped)
             return
         if key in self._hydra_loading:
             self.set_status("Ссылка Hydra уже загружается…", temp=True)
             return
         self._hydra_loading.add(key)
-        self.set_status("Загружаю игры по ссылке Hydra…", temp=True)
+        if save_source:
+            entry = catalog_entry_for_url(location)
+            hint = " (каталог: {})".format(entry["name"]) if entry else ""
+            self.set_status("Загружаю JSON и подключаю источник{}…".format(hint), temp=True)
+        else:
+            self.set_status("Загружаю игры по ссылке Hydra…", temp=True)
 
         def worker():
             try:
@@ -2790,6 +2919,9 @@ class LauncherApp:
                     "name": parsed["name"],
                     "items": parsed["items"],
                     "skipped": int(parsed.get("skipped") or 0),
+                    "location": location,
+                    "kind": kind,
+                    "save_source": bool(save_source),
                 })
             except CloudflareBlockedError as exc:
                 self._hydra_queue.put({
@@ -2813,9 +2945,21 @@ class LauncherApp:
             self._hydra_loading.discard(key)
             if result.get("ok"):
                 self._hydra_cache[key] = (result["name"], result["items"], result.get("skipped", 0))
-                self.set_status(
-                    "Ссылка Hydra «{}»: {} игр".format(result["name"], len(result["items"])), temp=True,
-                )
+                if result.get("save_source"):
+                    saved = self._save_source_from_result(
+                        result.get("location") or key[0],
+                        result.get("kind") or key[1],
+                        result["name"], result["items"], result.get("skipped", 0),
+                    )
+                    if saved is not None:
+                        self.set_status(
+                            "Источник «{}» подключён · игр: {}".format(saved.get("name", ""), len(result["items"])),
+                            temp=True,
+                        )
+                else:
+                    self.set_status(
+                        "Ссылка Hydra «{}»: {} игр".format(result["name"], len(result["items"])), temp=True,
+                    )
                 self._show_hydra_games(
                     result["name"], result["items"], key[0], result.get("skipped", 0),
                 )
@@ -2894,6 +3038,82 @@ class LauncherApp:
         self._add_torrent(data)
 
     # ------------------------------------------------------------------ JSON-источники
+    def _find_source_by_location(self, location):
+        canon = canonical_source_url(location)
+        if not canon:
+            return None
+        for source in self.store.sources:
+            if canonical_source_url(source.get("url", "")) == canon:
+                return source
+        return None
+
+    def _ensure_source_for_link(self, location, kind, name=None):
+        """Возвращает существующий источник для ссылки или создаёт новый в Sources."""
+        existing = self._find_source_by_location(location)
+        if existing is not None:
+            return existing
+        entry = catalog_entry_for_url(location)
+        display = name or (entry["name"] if entry else derive_source_name(location, kind))
+        source = self.store.add_source(display, location, kind)
+        try:
+            self.sources_page.selected_id = source["id"]
+            if self.sources_page.query.get():
+                self.sources_page.query.set("")
+            self.sources_page.refresh(force=True)
+        except Exception:
+            pass
+        return source
+
+    def _save_source_from_result(self, location, kind, name, items, skipped=0):
+        """Сохраняет загруженный по ссылке JSON как подключённый источник Sources."""
+        try:
+            source = self._ensure_source_for_link(location, kind, name)
+            self.store.save_source_items(source["id"], items)
+            updated = self.store.update_source(
+                source["id"], name=name or source.get("name") or "JSON-источник",
+                status="ok", error="", count=len(items), skipped=int(skipped or 0),
+                updated_at=now_text(),
+            )
+        except Exception as exc:
+            log_error(self.store, "save_source_from_result", exc)
+            return None
+        try:
+            self.sources_page.selected_id = source["id"]
+            self.sources_page.refresh(force=True)
+        except Exception:
+            pass
+        return updated or source
+
+    def install_catalog_source(self, entry):
+        """Подключает источник из встроенного каталога и запускает его загрузку."""
+        url = catalog_source_url(entry)
+        existing = self._find_source_by_location(url)
+        if existing is not None:
+            return existing
+        source = self.store.add_source(entry["name"], url, "url")
+        try:
+            self.sources_page.selected_id = source["id"]
+            if self.sources_page.query.get():
+                self.sources_page.query.set("")
+            self.sources_page.refresh(force=True)
+        except Exception:
+            pass
+        self.set_status("Источник «{}» подключён, загружаю JSON…".format(entry["name"]), temp=True)
+        self.sync_source(source["id"], announce=False)
+        return source
+
+    def open_source_catalog(self, parent=None):
+        """Открывает встроенный каталог публичных источников Hydra."""
+        dialog = SourceCatalogDialog(parent or self.root, self.store, self.install_catalog_source)
+        result = dialog.show()
+        if result == "sources":
+            if self._big_picture is not None:
+                try:
+                    self._big_picture.close()
+                except Exception:
+                    pass
+            self.show_page("sources")
+
     def open_add_source(self):
         dialog = AddSourceDialog(self.root, self.store)
         data = dialog.show(focus=dialog.location_entry)

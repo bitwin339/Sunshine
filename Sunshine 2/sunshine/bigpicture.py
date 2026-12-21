@@ -949,6 +949,8 @@ class BigPictureWindow(tk.Toplevel):
             self._lib_index = int(clamp(self._lib_index, 0, max(0, len(games) - 1)))
         if sources_changed or games_changed:
             self._source_items = self._load_source_items(self._games)
+            if not self._source_items:
+                self._source_items = [self._catalog_cta()]
             self._source_sig = source_sig
             if old_source_key is not None:
                 for i, entry in enumerate(self._source_items):
@@ -964,6 +966,16 @@ class BigPictureWindow(tk.Toplevel):
             self._sync_targets(animate=False)
             self._draw()
         return True
+
+    def _catalog_cta(self):
+        """Карточка-приглашение подключить источники, когда Sources ещё пуст."""
+        return {
+            "key": "__catalog__", "cta": True, "title": "Каталог источников",
+            "description": "FitGirl, DODI, Xatab, Online-Fix, SteamRip и другие — "
+                           "подключите публичные источники Hydra в один клик, и игры появятся здесь.",
+            "uris": [], "sources": [], "source_count": 0, "file_size": "",
+            "upload_date": "", "refs": 0, "library_game": None,
+        }
 
     def _row_items(self, key):
         if key == "lib":
@@ -1269,6 +1281,14 @@ class BigPictureWindow(tk.Toplevel):
                 "game": game,
             }
         entry = item
+        if entry.get("cta"):
+            return {
+                "kind": "src", "item": entry, "title": entry.get("title") or "Каталог источников",
+                "description": entry.get("description") or "",
+                "meta": "Публичные JSON-источники Hydra  ·  подключение в один клик",
+                "running": False, "buttons": ["source_primary"], "favorite": False,
+                "game": None, "primary_label": "Открыть каталог",
+            }
         lib = entry.get("library_game")
         meta = [plural_sources(entry.get("source_count") or len(entry.get("sources") or []))]
         if entry.get("file_size"):
@@ -1429,7 +1449,8 @@ class BigPictureWindow(tk.Toplevel):
                 text = "★  В избранном" if fav else "☆  В избранное"
                 tag, style, bold = "btn_fav", ("fav" if fav else "secondary"), False
             else:
-                text, tag, style, bold = "Открыть ссылки", "btn_primary", "primary", True
+                text = info.get("primary_label") or "Открыть ссылки"
+                tag, style, bold = "btn_primary", "primary", True
             bw, _bh = self._draw_pill(bx, btn_y, text, tag, style, s, bold=bold)
             bx += bw + int(round(10 * s))
 
@@ -1539,6 +1560,8 @@ class BigPictureWindow(tk.Toplevel):
                     )
 
     def _poster_meta(self, key, item):
+        if key == "src" and item.get("cta"):
+            return ("FitGirl, DODI, Xatab, SteamRip…", C.accent)
         if key == "lib":
             running = False
             try:
@@ -1578,13 +1601,16 @@ class BigPictureWindow(tk.Toplevel):
             lib = item.get("library_game")
             favorite = bool(lib and lib.get("favorite"))
             running = False
-            if lib:
-                try:
-                    running = bool(self.app.is_game_running(lib.get("id")))
-                except Exception:
-                    pass
-            count = item.get("source_count") or len(item.get("sources") or [])
-            collection = plural_sources(count)
+            if item.get("cta"):
+                collection = "Каталог"
+            else:
+                if lib:
+                    try:
+                        running = bool(self.app.is_game_running(lib.get("id")))
+                    except Exception:
+                        pass
+                count = item.get("source_count") or len(item.get("sources") or [])
+                collection = plural_sources(count)
         if collection:
             bf = font(max(7, int(round(8 * s))), "bold")
             text = collection[:18] + ("…" if len(collection) > 18 else "")
@@ -2330,12 +2356,28 @@ class BigPictureWindow(tk.Toplevel):
             return item.get("library_game")
         return None
 
+    def _open_catalog_from_big_picture(self):
+        try:
+            self.app.open_source_catalog(parent=self)
+        except Exception:
+            return
+        if self._closed:
+            return
+        try:
+            self.focus_force()
+        except Exception:
+            pass
+        self._apply_data(force=True)
+        self._draw()
+
     def _home_primary_action(self):
         kind, _idx, item = self._active_home_entry()
         if item is None:
             return
         if kind == "lib":
             self._launch_game(item)
+        elif item.get("cta"):
+            self._open_catalog_from_big_picture()
         else:
             self._open_source_overlay(item)
 
@@ -2360,6 +2402,10 @@ class BigPictureWindow(tk.Toplevel):
         if self._overlay:
             self._overlay = None
             self._draw()
+            return
+        kind, _idx, item = self._active_home_entry()
+        if self._view == "home" and kind == "src" and item is not None and item.get("cta"):
+            self._open_catalog_from_big_picture()
             return
         game = self._active_library_game()
         if game is not None:
