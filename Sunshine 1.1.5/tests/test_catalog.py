@@ -28,7 +28,7 @@ class SourceCatalogTests(unittest.TestCase):
             self.assertTrue(entry["file"].endswith(".json"))
 
     def test_catalog_urls(self):
-        entry = source_catalog.CATALOG[0]
+        entry = [e for e in source_catalog.CATALOG if e["id"] == "fitgirl"][0]
         self.assertEqual(
             source_catalog.catalog_source_url(entry),
             "https://hydralinks.cloud/sources/" + entry["file"],
@@ -71,6 +71,17 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertEqual(mirror_entry["id"], "dodi")
         self.assertIsNone(source_catalog.catalog_entry_for_url("https://example.com/other.json"))
         self.assertIsNone(source_catalog.catalog_entry_for_url(""))
+
+    def test_rutracker_dead_url_falls_back_to_mirror(self):
+        old_url = "https://raw.githubusercontent.com/KekitU/rutracker-hydra-links/main/all_categories.json"
+        self.assertEqual(source_catalog.canonical_source_url(old_url), source_catalog.RUTRACKER_URL)
+        entry = source_catalog.catalog_entry_for_url(old_url)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["id"], "rutracker")
+        self.assertEqual(source_catalog.catalog_source_url(entry), source_catalog.RUTRACKER_URL)
+        mirrors = sources.backup_mirrors(old_url)
+        self.assertEqual(mirrors[0], source_catalog.RUTRACKER_URL)
+        self.assertTrue(any("jjERKE" in mirror for mirror in mirrors))
 
     def test_installed_ids_with_mirror(self):
         sources = [

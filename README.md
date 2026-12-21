@@ -14,7 +14,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-7%20SP1%20x64%2B-0078D6?style=flat-square&logo=windows&logoColor=white">
   <img alt="libtorrent" src="https://img.shields.io/badge/libtorrent-2.0.9-3ddc97?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-58%20passed-3ddc97?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-59%20passed-3ddc97?style=flat-square">
 </p>
 
 <p align="center">
@@ -45,7 +45,7 @@
 
 ### Каталог источников и автоподключение по ссылке
 
-В разделе **Sources** кнопка **«Каталог источников»** открывает встроенный список публичных JSON-источников Hydra Launcher — **FitGirl, DODI Repacks, Xatab (ByXatab), Online-Fix, SteamRip, GOG, KaOsKrew, Repack-Games, Atop Games, Empress, TinyRepacks** — с кнопкой **«Установить»** в один клик, без ручного ввода JSON. Вставленная в строку «Ссылка» ссылка `hydralauncher://install-source?urls=...`, URL на `.json` или локальный файл/JSON-текст теперь **сами подключаются к Sources** (без дубликатов) и сразу открывают игры. Записи-агрегаторы со ссылками на другие JSON-фиды (например, `2.json` со списком RuTracker, FitGirl, DODI) помечаются как **«JSON-источник»** и подключаются кнопкой **«Подключить»**; битые ссылки показывают понятную ошибку с адресом. Если Sources пуст, Big Picture показывает карточку «Каталог источников».
+В разделе **Sources** кнопка **«Каталог источников»** открывает встроенный список публичных JSON-источников Hydra Launcher — **RuTracker, FitGirl, DODI Repacks, Xatab (ByXatab), Online-Fix, SteamRip, GOG, KaOsKrew, Repack-Games, Atop Games, Empress, TinyRepacks** — с кнопкой **«Установить»** в один клик, без ручного ввода JSON. Старая ссылка RuTracker `KekitU/rutracker-hydra-links` (репозиторий удалён) автоматически заменяется живым зеркалом. Вставленная в строку «Ссылка» ссылка `hydralauncher://install-source?urls=...`, URL на `.json` или локальный файл/JSON-текст теперь **сами подключаются к Sources** (без дубликатов) и сразу открывают игры. Записи-агрегаторы со ссылками на другие JSON-фиды (например, `2.json` со списком RuTracker, FitGirl, DODI) помечаются как **«JSON-источник»** и подключаются кнопкой **«Подключить»**; битые ссылки показывают понятную ошибку с адресом. Если Sources пуст, Big Picture показывает карточку «Каталог источников».
 
 ![Каталог источников](catalog.png)
 
@@ -174,7 +174,7 @@ cd "Sunshine 2"
 python -m unittest discover -s tests -v
 ```
 
-58 тестов проходят на Python 3.8 и Python 3.14 (v1.1.5 и v2.2.0; v1.0.0 — 24 теста).
+59 тестов проходят на Python 3.8 и Python 3.14 (v1.1.5 и v2.2.0; v1.0.0 — 24 теста).
 
 ---
 

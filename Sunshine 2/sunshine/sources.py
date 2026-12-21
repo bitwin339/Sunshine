@@ -136,6 +136,19 @@ def backup_mirrors(location):
         parts = [part for part in path.strip("/").split("/") if part]
         if len(parts) >= 4:
             owner, repo, branch, rest = parts[0], parts[1], parts[2], "/".join(parts[3:])
+            low_owner, low_repo = owner.lower(), repo.lower()
+            if low_owner == "kekitu" and low_repo == "rutracker-hydra-links":
+                # Исходный репозиторий RuTracker удалён/недоступен — берём живые зеркала.
+                return [
+                    "https://raw.githubusercontent.com/chaosbird52/rutracker-hydra/main/all_categories.json",
+                    "https://cdn.jsdelivr.net/gh/chaosbird52/rutracker-hydra@main/all_categories.json",
+                    "https://raw.githubusercontent.com/jjERKE/hydra-rutracker/main/hydra-rutracker.json",
+                ]
+            if low_owner == "chaosbird52" and low_repo == "rutracker-hydra":
+                return [
+                    "https://cdn.jsdelivr.net/gh/chaosbird52/rutracker-hydra@main/" + (rest or "all_categories.json"),
+                    "https://raw.githubusercontent.com/jjERKE/hydra-rutracker/main/hydra-rutracker.json",
+                ]
             return ["https://cdn.jsdelivr.net/gh/{}/{}@{}/{}".format(owner, repo, branch, rest)]
     return []
 

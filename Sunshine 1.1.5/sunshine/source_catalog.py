@@ -10,8 +10,18 @@ import urllib.parse
 
 HYDRALINKS_BASE = "https://hydralinks.cloud/sources/"
 BACKUP_RAW = "https://raw.githubusercontent.com/voip1337/hydralinks-backup/main/"
+RUTRACKER_URL = "https://raw.githubusercontent.com/chaosbird52/rutracker-hydra/main/all_categories.json"
+RUTRACKER_FALLBACK = "https://raw.githubusercontent.com/jjERKE/hydra-rutracker/main/hydra-rutracker.json"
 
 CATALOG = [
+    {
+        "id": "rutracker",
+        "name": "RuTracker",
+        "file": "all_categories.json",
+        "url": RUTRACKER_URL,
+        "mirror": RUTRACKER_FALLBACK,
+        "description": "Игры и раздачи RuTracker (Hydra-совместимый фид, зеркало сообщества).",
+    },
     {
         "id": "fitgirl",
         "name": "FitGirl",
@@ -83,11 +93,15 @@ CATALOG = [
 
 def catalog_source_url(entry):
     """Канонический адрес источника в каталоге."""
+    if entry.get("url"):
+        return str(entry["url"])
     return HYDRALINKS_BASE + str(entry.get("file") or "")
 
 
 def catalog_mirror_url(entry):
-    """Публичное зеркало фида на GitHub (используется при блокировке Cloudflare)."""
+    """Публичное зеркало фида (используется при блокировке Cloudflare или 404)."""
+    if entry.get("mirror"):
+        return str(entry["mirror"])
     return BACKUP_RAW + str(entry.get("file") or "")
 
 
@@ -103,6 +117,17 @@ def canonical_source_url(url):
     host = (parsed.hostname or "").lower()
     path = parsed.path or ""
     name = None
+    if host == "raw.githubusercontent.com":
+        segs = [seg for seg in path.strip("/").split("/") if seg]
+        if len(segs) >= 2:
+            owner_repo = (segs[0].lower(), segs[1].lower())
+            # Старый адрес RuTracker (KekitU) и его живые зеркала считаем одним источником.
+            if owner_repo in (
+                ("kekitu", "rutracker-hydra-links"),
+                ("chaosbird52", "rutracker-hydra"),
+                ("jjerke", "hydra-rutracker"),
+            ):
+                return RUTRACKER_URL
     if host in ("hydralinks.cloud", "www.hydralinks.cloud") and path.startswith("/sources/"):
         name = path[len("/sources/"):].strip("/")
     elif host == "raw.githubusercontent.com" and path.startswith("/voip1337/hydralinks-backup/"):
