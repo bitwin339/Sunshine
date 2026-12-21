@@ -31,6 +31,7 @@ from .sources import (
     fetch_source_bytes,
     is_http_url,
     is_torrent_uri,
+    looks_like_source_feed,
     now_text,
     parse_feed,
     parse_source_bytes,
@@ -937,7 +938,17 @@ class SourceItemDialog(BaseDialog):
         right = tk.Frame(row, bg=C.card)
         right.pack(side="right", padx=(10, 0))
 
-        if is_torrent_uri(uri):
+        if looks_like_source_feed(uri):
+            type_text, type_color = "JSON-источник", C.accent
+            make_button(
+                right, "Подключить", lambda u=uri: self.ok({"action": "connect_source", "uri": u}),
+                kind="primary", size=9, padx=12, pady=5,
+            ).pack(side="right")
+            make_button(
+                right, "Открыть", lambda u=uri: self._open_in_browser(u),
+                kind="secondary", size=9, padx=10, pady=5,
+            ).pack(side="right", padx=(0, 6))
+        elif is_torrent_uri(uri):
             type_text, type_color = ("Magnet", C.accent) if kind == "magnet" else ("Torrent", C.blue)
             if kind == "file":
                 type_text = "Файл .torrent"
@@ -970,7 +981,12 @@ class SourceItemDialog(BaseDialog):
             left, text=shorten_path(uri, 82), bg=C.card, fg=C.text, font=font(9),
             anchor="w", justify="left", wraplength=430,
         ).pack(anchor="w", fill="x", pady=(3, 0))
-        if is_torrent_uri(uri):
+        if looks_like_source_feed(uri):
+            tk.Label(
+                left, text="«Подключить» — загрузит JSON-источник и добавит его в Sources.",
+                bg=C.card, fg=C.dim, font=font(8), anchor="w", justify="left", wraplength=430,
+            ).pack(anchor="w", pady=(2, 0))
+        elif is_torrent_uri(uri):
             tk.Label(
                 left, text="«Скачать» — сразу в загрузки с папкой по умолчанию; «Настроить…» — выбрать папку и название.",
                 bg=C.card, fg=C.dim, font=font(8), anchor="w", justify="left", wraplength=430,
@@ -2125,11 +2141,14 @@ class SourcesPage(tk.Frame):
         )
         card.pack(fill="x", padx=(0, 12), pady=(0, 8))
 
+        uris = item.get("uris") or []
+        is_feed = bool(uris) and all(looks_like_source_feed(uri) for uri in uris)
         right = tk.Frame(card, bg=C.card)
         right.pack(side="right", padx=(12, 0), anchor="n")
         make_button(
-            right, "Скачать", lambda sid=source_id, idx=index: self.app.open_source_item(sid, idx),
-            kind="primary", size=9, padx=12, pady=6, width=9,
+            right, "Подключить" if is_feed else "Скачать",
+            lambda sid=source_id, idx=index: self.app.open_source_item(sid, idx),
+            kind="primary", size=9, padx=12, pady=6, width=11 if is_feed else 9,
         ).pack()
 
         left = tk.Frame(card, bg=C.card)
@@ -2145,9 +2164,11 @@ class SourcesPage(tk.Frame):
             src = self.app.store.get_source(source_id)
             if src:
                 self._badge(badges, "Источник: {}".format((src.get("name") or "JSON")[:30]), C.accent, C.accent_soft)
-        uris = item.get("uris") or []
         has_torrent = any(is_torrent_uri(uri) for uri in uris)
-        self._badge(badges, "Торрент" if has_torrent else "Ссылки", C.green if has_torrent else C.yellow, C.card)
+        if is_feed:
+            self._badge(badges, "JSON-источник", C.accent, C.accent_soft)
+        else:
+            self._badge(badges, "Торрент" if has_torrent else "Ссылки", C.green if has_torrent else C.yellow, C.card)
         if item.get("file_size"):
             self._badge(badges, "Размер: {}".format(item["file_size"]), C.text, C.card_alt)
         if item.get("upload_date"):
@@ -3130,7 +3151,8 @@ class LauncherApp:
                 })
             except Exception as exc:
                 self._hydra_queue.put({
-                    "key": key, "ok": False, "error": str(exc) or exc.__class__.__name__,
+                    "key": key, "ok": False, "url": location,
+                    "error": str(exc) or exc.__class__.__name__,
                 })
 
         threading.Thread(target=worker, name="hydra-link", daemon=True).start()
@@ -3180,9 +3202,15 @@ class LauncherApp:
                     )
             else:
                 self.set_status("Не удалось загрузить ссылку Hydra", temp=True)
+                err_text = "{}".format(result.get("error") or "Неизвестная ошибка")
+                url_text = result.get("url") or key[0]
+                if url_text:
+                    err_text += "\n\nСсылка: {}\nПроверьте, что ссылка в JSON-источнике актуальна и доступна.".format(
+                        shorten_path(str(url_text), 110)
+                    )
                 messagebox.showerror(
                     "Не удалось открыть ссылку Hydra",
-                    result.get("error") or "Неизвестная ошибка",
+                    err_text,
                     parent=self.root,
                 )
 
@@ -3219,6 +3247,8 @@ class LauncherApp:
             })
         elif action == "download_dialog":
             self.open_add_torrent(initial_source=uri, initial_name=item.get("title", ""))
+        elif action == "connect_source":
+            self.connect_source_uri(uri, item.get("title"), open_games=True)
 
     def _open_hydra_item(self, source_name, item, feed_url=""):
         dialog = SourceItemDialog(self.root, {"name": source_name or "Hydra", "url": feed_url}, item)
@@ -3301,6 +3331,21 @@ class LauncherApp:
         self.set_status("Источник «{}» подключён, загружаю JSON…".format(entry["name"]), temp=True)
         self.sync_source(source["id"], announce=False)
         return source
+
+    def connect_source_uri(self, uri, display_name=None, open_games=True):
+        """Подключает JSON-источник по ссылке (в т.ч. вложенной из другого источника)."""
+        uri = (uri or "").strip()
+        if not uri:
+            return False
+        if open_games:
+            self._open_hydra_feed(uri, "url", display_name=display_name, save_source=True)
+            return True
+        entry = catalog_entry_for_url(uri)
+        name = display_name or (entry["name"] if entry else derive_source_name(uri, "url"))
+        source = self._ensure_source_for_link(uri, "url", name)
+        self.set_status("Подключаю источник «{}»…".format(name), temp=True)
+        self.sync_source(source["id"], announce=False)
+        return True
 
     def open_source_catalog(self, parent=None):
         """Открывает встроенный каталог публичных источников Hydra."""
@@ -3457,7 +3502,16 @@ class LauncherApp:
         if not (0 <= index < len(items)):
             self.sources_page.refresh(force=True)
             return
-        self._open_hydra_item(source.get("name") or "Источник", items[index], source.get("url", ""))
+        item = items[index]
+        uris = item.get("uris") or []
+        if uris and all(looks_like_source_feed(uri) for uri in uris):
+            # Запись-агрегатор: внутри ссылки на другие JSON-источники (например, 2.json).
+            if len(uris) == 1:
+                self.connect_source_uri(uris[0], item.get("title"), open_games=True)
+            else:
+                self._open_hydra_item(source.get("name") or "Источник", item, source.get("url", ""))
+            return
+        self._open_hydra_item(source.get("name") or "Источник", item, source.get("url", ""))
 
     def _add_torrent(self, data):
         task_id = uuid.uuid4().hex

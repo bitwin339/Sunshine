@@ -21,7 +21,7 @@ import tkinter.font as tkfont
 import webbrowser
 from ctypes import wintypes
 
-from .sources import classify_uri, is_torrent_uri
+from .sources import classify_uri, is_torrent_uri, looks_like_source_feed
 from .storage import format_playtime
 from .theme import C, font
 
@@ -2161,7 +2161,10 @@ class BigPictureWindow(tk.Toplevel):
                     tags=("ov_row:{}".format(index), "ov_row_bg:{}".format(index)),
                 )
                 kind = classify_uri(uri)
-                if kind == "magnet":
+                is_feed = looks_like_source_feed(uri)
+                if is_feed:
+                    type_text, type_color = "JSON-источник", C.accent
+                elif kind == "magnet":
                     type_text, type_color = "Magnet", C.accent
                 elif kind == "torrent":
                     type_text, type_color = "Torrent", C.blue
@@ -2178,7 +2181,9 @@ class BigPictureWindow(tk.Toplevel):
                 text_x = tx + int(round(6 * s)) + badge_w
                 # кнопки справа
                 cy = ry + (row_h - int(round(4 * s)) - btn_h) / 2.0
-                if is_torrent_uri(uri):
+                if is_feed:
+                    dl_text, dl_tag, dl_style = "Подключить", "ov_connect:{}".format(index), "primary"
+                elif is_torrent_uri(uri):
                     dl_text, dl_tag, dl_style = "Скачать", "ov_dl:{}".format(index), "primary"
                 elif kind == "http":
                     dl_text, dl_tag, dl_style = "Открыть", "ov_open:{}".format(index), "primary"
@@ -2226,7 +2231,7 @@ class BigPictureWindow(tk.Toplevel):
                    "nav:exit", "crumb_home", "ov_bg", "ov_close", "ov_play", "ov_fav", "ov_panel"):
             return True
         return tag.startswith(("rowleft:", "rowright:", "poster:", "tile:", "ov_row:", "ov_dl:",
-                                "ov_copy:", "ov_open:"))
+                                "ov_copy:", "ov_open:", "ov_connect:"))
 
     def _click_target(self, x, y):
         if self._home_metrics is None:
@@ -2498,6 +2503,16 @@ class BigPictureWindow(tk.Toplevel):
             self._draw()
             return
         if action == "primary":
+            if looks_like_source_feed(uri):
+                title = entry.get("title") or ""
+                try:
+                    self.app.connect_source_uri(uri, title, open_games=False)
+                    self._show_toast("Подключаю источник: {}".format(title or uri))
+                except Exception:
+                    pass
+                self._overlay = None
+                self._refresh_after_action()
+                return
             if is_torrent_uri(uri):
                 combined = {
                     "title": entry.get("title") or "Без названия",
@@ -2681,6 +2696,12 @@ class BigPictureWindow(tk.Toplevel):
                 uris = entry.get("uris") or []
                 if 0 <= index < len(uris):
                     self._trigger_source_uri(entry, uris[index], "open")
+            elif target.startswith("ov_connect:"):
+                index = int(target.split(":", 1)[1])
+                entry = self._overlay.get("entry") or {}
+                uris = entry.get("uris") or []
+                if 0 <= index < len(uris):
+                    self._trigger_source_uri(entry, uris[index], "primary")
             elif target.startswith("ov_copy:"):
                 index = int(target.split(":", 1)[1])
                 entry = self._overlay.get("entry") or {}

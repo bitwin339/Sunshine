@@ -117,22 +117,27 @@ def fetch_source_bytes(location, kind=None, timeout=30):
 
 
 def backup_mirrors(location):
-    """Публичные зеркала для hydralinks.cloud/sources/<name>.json."""
+    """Публичные зеркала: hydralinks.cloud/sources/<name>.json и raw.githubusercontent → jsDelivr."""
     try:
         parsed = urllib.parse.urlparse((location or "").strip())
     except Exception:
         return []
     host = (parsed.hostname or "").lower()
     path = parsed.path or ""
-    if host not in ("hydralinks.cloud", "www.hydralinks.cloud") or not path.startswith("/sources/"):
-        return []
-    name = path[len("/sources/"):].strip("/")
-    if not name or "/" in name or not re.match(r"^[A-Za-z0-9._-]+\.json$", name):
-        return []
-    return [
-        "https://raw.githubusercontent.com/voip1337/hydralinks-backup/main/" + name,
-        "https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/" + name,
-    ]
+    if host in ("hydralinks.cloud", "www.hydralinks.cloud") and path.startswith("/sources/"):
+        name = path[len("/sources/"):].strip("/")
+        if not name or "/" in name or not re.match(r"^[A-Za-z0-9._-]+\.json$", name):
+            return []
+        return [
+            "https://raw.githubusercontent.com/voip1337/hydralinks-backup/main/" + name,
+            "https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/" + name,
+        ]
+    if host == "raw.githubusercontent.com":
+        parts = [part for part in path.strip("/").split("/") if part]
+        if len(parts) >= 4:
+            owner, repo, branch, rest = parts[0], parts[1], parts[2], "/".join(parts[3:])
+            return ["https://cdn.jsdelivr.net/gh/{}/{}@{}/{}".format(owner, repo, branch, rest)]
+    return []
 
 
 def _fetch_http_bytes(location, timeout):
@@ -386,6 +391,36 @@ def classify_uri(uri):
 
 def is_torrent_uri(uri):
     return classify_uri(uri) in ("magnet", "torrent", "file")
+
+
+def looks_like_source_feed(uri):
+    """Похожа ли ссылка на JSON-фид источника, а не на игру/торрент."""
+    uri = (uri or "").strip()
+    if not uri:
+        return False
+    low = uri.lower()
+    if low.startswith("magnet:"):
+        return False
+    if low.startswith("http://") or low.startswith("https://"):
+        try:
+            parsed = urllib.parse.urlparse(uri)
+        except Exception:
+            return False
+        path = (parsed.path or "").lower()
+        host = (parsed.hostname or "").lower()
+        if path.endswith(".json"):
+            return True
+        if host in ("hydralinks.cloud", "www.hydralinks.cloud") and path.startswith("/sources/"):
+            return True
+        if host == "cdn.jsdelivr.net" and "/hydralinks-backup@" in path:
+            return True
+        return False
+    if low.endswith(".json"):
+        try:
+            return os.path.isfile(os.path.expanduser(uri))
+        except Exception:
+            return False
+    return False
 
 
 # --------------------------------------------------------------------- быстрая вставка ссылок

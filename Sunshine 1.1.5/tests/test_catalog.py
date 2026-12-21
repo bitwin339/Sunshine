@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from sunshine import source_catalog  # noqa: E402
+from sunshine import source_catalog, sources  # noqa: E402
 
 
 class SourceCatalogTests(unittest.TestCase):
@@ -80,6 +80,24 @@ class SourceCatalogTests(unittest.TestCase):
         self.assertEqual(installed, {"fitgirl", "gog"})
         self.assertEqual(source_catalog.catalog_installed_ids([]), set())
         self.assertEqual(source_catalog.catalog_installed_ids(None), set())
+
+
+class SourceFeedDetectionTests(unittest.TestCase):
+    def test_looks_like_source_feed(self):
+        self.assertTrue(sources.looks_like_source_feed("https://hydralinks.cloud/sources/fitgirl.json"))
+        self.assertTrue(sources.looks_like_source_feed("https://raw.githubusercontent.com/user/repo/main/all.json"))
+        self.assertTrue(sources.looks_like_source_feed("https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/gog.json"))
+        self.assertFalse(sources.looks_like_source_feed("magnet:?xt=urn:btih:" + "a" * 40))
+        self.assertFalse(sources.looks_like_source_feed("https://example.org/game.torrent"))
+        self.assertFalse(sources.looks_like_source_feed("https://example.org/page"))
+        self.assertFalse(sources.looks_like_source_feed(""))
+
+    def test_raw_github_falls_back_to_jsdelivr(self):
+        mirrors = sources.backup_mirrors(
+            "https://raw.githubusercontent.com/user/repo/main/all_categories.json"
+        )
+        self.assertEqual(mirrors, ["https://cdn.jsdelivr.net/gh/user/repo@main/all_categories.json"])
+        self.assertEqual(sources.backup_mirrors("https://example.org/a.json"), [])
 
 
 if __name__ == "__main__":
