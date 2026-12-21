@@ -57,6 +57,12 @@ class GridMetricsTests(unittest.TestCase):
         self.assertGreater(m["tile_w"], 0)
         self.assertGreater(m["grid_view_h"], 0)
 
+    def test_library_view_with_rail_and_topbar(self):
+        m = bigpicture.compute_grid(1366 - 78, 768, 1.0, header_h=54, hero_h=0, footer_h=44, left=78)
+        self.assertEqual(m["grid_top"], 54)
+        self.assertGreaterEqual(m["start_x"], 78)
+        self.assertGreater(m["tile_w"], 150)
+
     def test_scroll_limits_and_target(self):
         m = bigpicture.compute_grid(1366, 768, 1.0)
         count = 40
@@ -69,21 +75,73 @@ class GridMetricsTests(unittest.TestCase):
         self.assertEqual(bigpicture.max_scroll_for(m, 0), 0)
 
 
+class HomeLayoutTests(unittest.TestCase):
+    def test_home_layout_hd(self):
+        m = bigpicture.compute_home_layout(1600, 900, min(1600 / 1366.0, 900 / 768.0))
+        self.assertGreaterEqual(m["rail_w"], 80)
+        self.assertGreater(m["hero_w"], 900)
+        self.assertGreater(m["hero_h"], 250)
+        self.assertAlmostEqual(m["hero_x"], m["rail_w"] + m["margin"], delta=1)
+        self.assertLess(m["hero_y"] + m["hero_h"], m["rows_y"])
+        self.assertGreaterEqual(m["poster_w"], 180)
+        self.assertGreater(m["poster_h"], m["poster_w"])
+        self.assertLess(m["view_bottom"], 900)
+        self.assertEqual(m["content_right"], 1600 - m["margin"])
+
+    def test_home_layout_small_does_not_crash(self):
+        m = bigpicture.compute_home_layout(640, 480, 0.5)
+        self.assertGreaterEqual(m["rail_w"], 50)
+        self.assertGreater(m["hero_h"], 100)
+        self.assertGreater(m["poster_w"], 80)
+
+    def test_row_scroll_keeps_selected_poster_visible(self):
+        m = bigpicture.compute_home_layout(1600, 900, 1.17)
+        count = 20
+        limit = bigpicture.max_row_scroll(m, count)
+        self.assertGreater(limit, 0)
+        self.assertEqual(bigpicture.row_scroll_target_for_index(0, 0, m, count), 0.0)
+        target = bigpicture.row_scroll_target_for_index(0, count - 1, m, count)
+        self.assertGreater(target, 0.0)
+        self.assertLessEqual(target, limit)
+        # при прокрутке вправо к началу возвращаемся к нулю
+        self.assertEqual(bigpicture.row_scroll_target_for_index(target, 0, m, count), 0.0)
+        self.assertEqual(bigpicture.max_row_scroll(m, 2), 0)
+
+    def test_page_scroll_for_second_row(self):
+        m = bigpicture.compute_home_layout(1600, 900, 1.17)
+        self.assertEqual(bigpicture.page_scroll_target_for_row(0, m, 2), 0.0)
+        target = bigpicture.page_scroll_target_for_row(1, m, 2)
+        self.assertGreater(target, 0.0)
+        self.assertLessEqual(target, bigpicture.max_page_scroll(m, 2))
+        # строка 1 после прокрутки должна оказаться в видимой области
+        row_bottom = m["rows_y"] + m["row_h"] + m["row_head_h"] + m["poster_h"] + m["card_text_h"]
+        self.assertLessEqual(row_bottom - target, 900 - m["footer_h"])
+        self.assertEqual(bigpicture.max_page_scroll(m, 0), 0)
+
+
 class GamepadTests(unittest.TestCase):
     def _pad(self):
         pad = bigpicture.GamepadPoller()
         pad.available = True
         return pad
 
-    def test_a_launches_b_exits_with_edge_detection(self):
+    def test_buttons_edges(self):
         pad = self._pad()
-        pad._read = lambda: (0x1000, 0, 0)  # A нажата
+        pad._read = lambda: (0x1000, 0, 0)  # A
         self.assertEqual(pad.poll_actions(now=1.0), ["launch"])
         self.assertEqual(pad.poll_actions(now=1.1), [])
-        pad._read = lambda: (0x2000, 0, 0)  # B нажата
-        self.assertEqual(pad.poll_actions(now=1.2), ["exit"])
+        pad._read = lambda: (0x2000, 0, 0)  # B
+        self.assertEqual(pad.poll_actions(now=1.2), ["back"])
+        pad._read = lambda: (0x4000, 0, 0)  # X
+        self.assertEqual(pad.poll_actions(now=1.3), ["details"])
+        pad._read = lambda: (0x8000, 0, 0)  # Y
+        self.assertEqual(pad.poll_actions(now=1.4), ["favorite"])
+        pad._read = lambda: (0x0010, 0, 0)  # Start
+        self.assertEqual(pad.poll_actions(now=1.5), ["toggle"])
+        pad._read = lambda: (0x0020, 0, 0)  # Back
+        self.assertEqual(pad.poll_actions(now=1.6), ["exit"])
         pad._read = lambda: None
-        self.assertEqual(pad.poll_actions(now=1.3), [])
+        self.assertEqual(pad.poll_actions(now=1.7), [])
         self.assertFalse(pad.connected)
 
     def test_dpad_and_stick_navigation_with_repeat(self):
@@ -109,6 +167,23 @@ class TextAndHelpersTests(unittest.TestCase):
         self.assertLessEqual(len(lines), 2)
         self.assertTrue(lines[-1].endswith("…") or len(lines) < 2)
         self.assertEqual(bigpicture.wrap_text("", ("Segoe UI", 12), 120), [])
+
+    def test_plural_sources(self):
+        self.assertEqual(bigpicture.plural_sources(1), "1 источник")
+        self.assertEqual(bigpicture.plural_sources(2), "2 источника")
+        self.assertEqual(bigpicture.plural_sources(5), "5 источников")
+        self.assertEqual(bigpicture.plural_sources(11), "11 источников")
+        self.assertEqual(bigpicture.plural_sources(21), "21 источник")
+        self.assertEqual(bigpicture.plural_sources(0), "0 источников")
+
+    def test_normalize_title(self):
+        self.assertEqual(bigpicture.normalize_title("  The  Battle for Wesnoth "), "the battle for wesnoth")
+        self.assertEqual(bigpicture.normalize_title(None), "")
+
+    def test_palette_deterministic(self):
+        a = bigpicture._palette_for("0 A.D.")
+        b = bigpicture._palette_for("0 A.D.")
+        self.assertEqual(a, b)
 
     def test_bigpicture_window_class_exists(self):
         self.assertTrue(callable(bigpicture.BigPictureWindow))
