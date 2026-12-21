@@ -14,7 +14,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-7%20SP1%20x64%2B-0078D6?style=flat-square&logo=windows&logoColor=white">
   <img alt="libtorrent" src="https://img.shields.io/badge/libtorrent-2.0.9-3ddc97?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-30%20passed-3ddc97?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-41%20passed-3ddc97?style=flat-square">
 </p>
 
 <p align="center">
@@ -34,6 +34,12 @@
 > Скриншоты сделаны в собранном `SunshineLauncher2.exe` версии 2.2.0 с демонстрационными данными.
 
 ![Библиотека Sunshine Launcher 2](library.png)
+
+### Big Picture — ТВ-режим
+
+Кнопка **«Big Picture»** в шапке или клавиша **F11** открывает полноэкранный режим с крупными плитками, выбранной игрой и большой кнопкой запуска. Навигация — стрелками или WASD, запуск — Enter, выход — Esc или F11. Поддерживается геймпад Xbox (XInput): стик или D-pad — выбор, A — запуск, B — выход.
+
+![Big Picture Sunshine Launcher 2](bigpicture.png)
 
 ### Ссылка из Hydra Launcher — просто вставить
 
@@ -57,9 +63,11 @@
 
 ### Версия 1.1.5 — Windows 11 Fluent + Hydra-сетка
 
-Отдельная версия с новым дизайном: тёмная палитра Windows 11 Mica, акцент `#60CDFF`, скруглённые кнопки и поля, а библиотека — сетка вертикальных обложек как в Hydra Launcher (бейджи коллекций, ★ избранное, ▶ запуск на обложке и карточка игры по клику). Каталог бесплатных игр убран — в лаунчере остались **Библиотека**, **Загрузки**, **Sources** и **Настройки**. Подробности — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
+Отдельная версия с новым дизайном: тёмная палитра Windows 11 Mica, акцент `#60CDFF`, скруглённые кнопки и поля, а библиотека — сетка вертикальных обложек как в Hydra Launcher (бейджи коллекций, ★ избранное, ▶ запуск на обложке и карточка игры по клику). Каталог бесплатных игр убран — в лаунчере остались **Библиотека**, **Загрузки**, **Sources** и **Настройки**. Есть **Big Picture**: кнопка в шапке или `F11` — полноэкранный ТВ-режим с крупными плитками, управлением стрелками/WASD/Enter и геймпадом Xbox (XInput). Подробности — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
 
 ![Библиотека 1.1.5 — сетка как в Hydra](Sunshine%201.1.5/docs/screenshots/library.png)
+
+![Big Picture 1.1.5](Sunshine%201.1.5/docs/screenshots/bigpicture.png)
 
 | Карточка игры | Ссылка Hydra Launcher |
 | :---: | :---: |
@@ -104,6 +112,7 @@
 - **Быстрая вставка**: `magnet:` и `.torrent` сразу запускают загрузку; обычные http(s)-ссылки — «Открыть в браузере» или «Как торрент».
 - **Торрент-движок**: `libtorrent 2.0.9` (прогресс, скорость, пиры, пауза/продолжить, повтор, удаление с файлами или без). Без `libtorrent` — автоматический переход на внешний торрент-клиент.
 - **Автоимпорт**: после загрузки лаунчер находит `.exe` игры и добавляет её в библиотеку.
+- **Big Picture (ТВ-режим)**: кнопка «Big Picture» в шапке или `F11` — полноэкранный режим с крупными плитками, навигация стрелками/WASD, запуск по Enter, выход по Esc/F11; поддержка геймпада Xbox (XInput).
 - **Sources** — единственный встроенный раздел со ссылками: JSON-источники Hydra, поиск по всем источникам, кэш; поддержка `hydralinks.cloud` через автоматическое зеркало. Каталог бесплатных игр полностью убран.
 - **Экспорт/импорт библиотеки в JSON** (игры, коллекции, избранное, время, обложки).
 - **Windows 7 SP1 x64**: Python 3.8.10, совместимые DLL Visual C++ 14.29 в `Sunshine 2/vendor/vc140_win7_x64/`.
@@ -150,7 +159,7 @@ cd "Sunshine 2"
 python -m unittest discover -s tests -v
 ```
 
-30 тестов проходят на Python 3.8 и Python 3.14 (v1.0.0 — 24 теста).
+41 тест проходят на Python 3.8 и Python 3.14 (v1.1.5 и v2.2.0; v1.0.0 — 24 теста).
 
 ---
 

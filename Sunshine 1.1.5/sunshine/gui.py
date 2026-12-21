@@ -20,6 +20,7 @@ import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
+from .bigpicture import BigPictureWindow
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -2285,6 +2286,7 @@ class LauncherApp:
         self._hydra_cache = {}
         self._hydra_loading = set()
         self._hydra_queue = queue.Queue()
+        self._big_picture = None
 
         init_styles(self.root)
         self._build_window()
@@ -2431,6 +2433,9 @@ class LauncherApp:
         make_button(
             quick_inner, "Открыть", self._open_quick_link, kind="primary", size=9, padx=16, pady=6,
         ).pack(side="left", padx=(6, 0))
+        make_button(
+            quick_inner, "Big Picture", self.open_big_picture, kind="secondary", size=9, padx=12, pady=6,
+        ).pack(side="left", padx=(6, 0))
         tk.Frame(main, bg=C.border, height=1).grid(row=0, column=0, sticky="sew")
 
         self.page_container = tk.Frame(main, bg=C.bg)
@@ -2464,6 +2469,49 @@ class LauncherApp:
         self.root.bind("<Control-n>", lambda _e: self.open_add_game())
         self.root.bind("<Control-j>", lambda _e: self.open_add_source())
         self.root.bind("<F5>", lambda _e: self._refresh_current_page())
+        self.root.bind("<F11>", lambda _e: self._toggle_big_picture())
+
+    def open_big_picture(self):
+        """Открывает полноэкранный ТВ-режим Big Picture (кнопка в шапке или F11)."""
+        if self._big_picture is not None:
+            try:
+                self._big_picture.focus_force()
+            except Exception:
+                pass
+            return
+        try:
+            self._big_picture = BigPictureWindow(
+                self.root, self,
+                brand_title="SUNSHINE",
+                brand_subtitle="BIG PICTURE  ·  1.1.5",
+                on_close=self._on_big_picture_closed,
+            )
+        except Exception as exc:
+            log_error(self.store, "big_picture", exc)
+            self._big_picture = None
+            messagebox.showerror(
+                "Big Picture",
+                "Не удалось открыть режим Big Picture:\n{}".format(exc),
+                parent=self.root,
+            )
+
+    def _toggle_big_picture(self):
+        if self._big_picture is not None:
+            self._big_picture.close()
+        else:
+            self.open_big_picture()
+
+    def _on_big_picture_closed(self, window):
+        if self._big_picture is window:
+            self._big_picture = None
+        if self._closing:
+            return
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
 
     def _refresh_current_page(self):
         page = self._pages.get(self._page)
@@ -2655,13 +2703,14 @@ class LauncherApp:
         folder = os.path.dirname(game.get("exe", ""))
         self._open_folder(folder)
 
-    def launch_game(self, game):
+    def launch_game(self, game, parent=None):
+        dlg_parent = parent or self.root
         exe = game.get("exe", "")
         if not exe or not os.path.isfile(exe):
             messagebox.showerror(
                 "Игра не найдена",
                 "Не удалось найти файл:\n{}\n\nВозможно, игра перемещена или удалена. Измените путь в настройках игры.".format(exe),
-                parent=self.root,
+                parent=dlg_parent,
             )
             return False
         workdir = game.get("workdir") or os.path.dirname(exe)
@@ -2683,7 +2732,7 @@ class LauncherApp:
             messagebox.showerror(
                 "Не удалось запустить игру",
                 "{}\n\nФайл: {}".format(exc, exe),
-                parent=self.root,
+                parent=dlg_parent,
             )
             return False
         if process is not None:
@@ -3650,6 +3699,12 @@ class LauncherApp:
                 self.root.after_cancel(self._tick_job)
             except Exception:
                 pass
+        if self._big_picture is not None:
+            try:
+                self._big_picture.close()
+            except Exception:
+                pass
+            self._big_picture = None
         try:
             # Сохраняем наигранное время для ещё запущенных игр (сами игры не закрываем).
             self._poll_running_processes(final=True)
