@@ -6,7 +6,7 @@
 
 <p align="center">
   Первая версия лёгкого игрового лаунчера для Windows 7 SP1 x64 и новее:<br>
-  библиотека игр, торрент-загрузки, JSON-источники Hydra и каталог бесплатных игр.
+  библиотека игр, торрент-загрузки и Sources — JSON-источники Hydra.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-7%20SP1%20x64%2B-0078D6?style=flat-square&logo=windows&logoColor=white">
   <img alt="libtorrent" src="https://img.shields.io/badge/libtorrent-2.0.9-3ddc97?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-21%20passed-3ddc97?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-24%20passed-3ddc97?style=flat-square">
 </p>
 
 <p align="center">
@@ -37,17 +37,15 @@
 
 ![Библиотека Sunshine Launcher v1](v1-library.png)
 
-| Загрузки | Источники JSON |
+| Загрузки | Sources |
 | :---: | :---: |
-| ![Загрузки v1](v1-downloads.png) | ![Источники JSON v1](v1-sources.png) |
+| ![Загрузки v1](v1-downloads.png) | ![Sources v1](v1-sources.png) |
 
-| Выбор ссылки | Каталог бесплатных игр |
+| Выбор ссылки | Настройки |
 | :---: | :---: |
-| ![Выбор ссылки v1](v1-source-links.png) | ![Каталог v1](v1-catalog.png) |
+| ![Выбор ссылки v1](v1-source-links.png) | ![Настройки v1](v1-settings.png) |
 
-| Настройки | Добавление игры |
-| :---: | :---: |
-| ![Настройки v1](v1-settings.png) | ![Добавление игры v1](v1-add-game.png) |
+![Добавление игры v1](v1-add-game.png)
 
 ---
 
@@ -58,8 +56,7 @@
   - с `libtorrent` — встроенные загрузки: прогресс, скорость, пиры, пауза/продолжить, повтор, удаление с файлами или без;
   - без `libtorrent` — ссылка открывается во внешнем торрент-клиенте, игру потом можно импортировать из папки.
 - **Автоимпорт**: после завершения загрузки лаунчер находит подходящий `.exe` игры (игнорируя установщики, `unins*`, `redist`, `DirectX` и т.п.) и добавляет игру в библиотеку.
-- **JSON-источники (формат Download Sources как в Hydra Launcher)**: подключение фида по URL или из файла, фоновое обновление, кэш, поиск, постраничный вывод, выбор ссылки (magnet/`.torrent` — в загрузки, остальные http(s) — в браузере, копирование).
-- **Каталог бесплатных игр**: 0 A.D., SuperTuxKart, Xonotic, The Battle for Wesnoth, Luanti, OpenTTD, Shattered Pixel Dungeon, Veloren, Endless Sky, Hedgewars.
+- **Sources — JSON-источники (формат Download Sources как в Hydra Launcher)**: подключение фида по URL или из файла, фоновое обновление, кэш, поиск, постраничный вывод, выбор ссылки (magnet/`.torrent` — в загрузки, остальные http(s) — в браузере, копирование); поддержка `hydralinks.cloud` через автоматическое зеркало. Каталога бесплатных игр нет.
 - **Настройки**: папка загрузок, автоимпорт, внешний клиент, папка данных, статус движков.
 - **Горячие клавиши**: `Ctrl+T` — добавить торрент, `Ctrl+N` — добавить игру, `Ctrl+J` — добавить JSON-источник, `F5` — обновить страницу.
 - Тёмная фиолетовая тема, прокрутка колесом мыши.
@@ -133,10 +130,10 @@ build_installer.bat   :: собрать установщик (нужен Inno Se
 python -m unittest discover -s tests -v
 ```
 
-21 тест: хранилище, JSON-источники Hydra, разбор ссылок, форматирование размеров, поиск `.exe`, скачивание `.torrent`, синтаксис Python 3.8. Тесты проходят на Python 3.8 и Python 3.14.
+24 теста: хранилище, JSON-источники Hydra, зеркало и Cloudflare-детект, разбор ссылок, форматирование размеров, поиск `.exe`, скачивание `.torrent`, синтаксис Python 3.8. Тесты проходят на Python 3.8 и Python 3.14.
 
 ---
 
 ## Дисклеймер
 
-Лаунчер не содержит пиратского контента, не ищет раздачи и не подключается к warez-сайтам. Он работает с теми ссылками и фидами, которые вы добавляете сами. Каталог содержит только официальные сайты бесплатных/открытых игр. Скачивайте только тот контент, на который у вас есть право.
+Лаунчер не содержит пиратского контента, не ищет раздачи и не подключается к warez-сайтам. Он работает с теми ссылками и фидами, которые вы добавляете сами. Скачивайте только тот контент, на который у вас есть право.

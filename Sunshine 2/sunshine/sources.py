@@ -35,8 +35,22 @@ class SourceFetchError(Exception):
     """Не удалось получить JSON-источник."""
 
 
+class CloudflareBlockedError(SourceFetchError):
+    """Сайт закрыт Cloudflare-проверкой и не отдаёт JSON программе."""
+
+
 class SourceFormatError(Exception):
     """JSON получен, но его формат не подходит."""
+
+
+def _cloudflare_message(code=None):
+    text = "Сайт защищён Cloudflare и не отдаёт JSON напрямую"
+    if code:
+        text += " (HTTP {})".format(code)
+    return (
+        text + ". Откройте ссылку в браузере, скопируйте JSON (Ctrl+A, Ctrl+C) "
+        "и вставьте в строку «Ссылка» — или сохраните файл .json и укажите путь к нему."
+    )
 
 
 def now_text():
@@ -88,11 +102,46 @@ def fetch_source_bytes(location, kind=None, timeout=30):
         except OSError as exc:
             raise SourceFetchError("Не удалось прочитать файл: {}".format(exc))
 
+    try:
+        return _fetch_http_bytes(location, timeout)
+    except SourceFetchError as original_error:
+        # Для hydralinks.cloud (закрыт Cloudflare) пробуем публичное зеркало фида на GitHub.
+        mirrors = backup_mirrors(location)
+        for mirror in mirrors:
+            try:
+                data = _fetch_http_bytes(mirror, max(10, min(timeout, 25)))
+                return data
+            except Exception:
+                continue
+        raise original_error
+
+
+def backup_mirrors(location):
+    """Публичные зеркала для hydralinks.cloud/sources/<name>.json."""
+    try:
+        parsed = urllib.parse.urlparse((location or "").strip())
+    except Exception:
+        return []
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    if host not in ("hydralinks.cloud", "www.hydralinks.cloud") or not path.startswith("/sources/"):
+        return []
+    name = path[len("/sources/"):].strip("/")
+    if not name or "/" in name or not re.match(r"^[A-Za-z0-9._-]+\.json$", name):
+        return []
+    return [
+        "https://raw.githubusercontent.com/voip1337/hydralinks-backup/main/" + name,
+        "https://cdn.jsdelivr.net/gh/voip1337/hydralinks-backup@main/" + name,
+    ]
+
+
+def _fetch_http_bytes(location, timeout):
     request = urllib.request.Request(
         location,
         headers={
-            "User-Agent": "Mozilla/5.0 SunshineLauncher/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
             "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
         },
     )
     try:
@@ -100,25 +149,49 @@ def fetch_source_bytes(location, kind=None, timeout=30):
             data = response.read(MAX_FEED_BYTES + 1)
     except urllib.error.HTTPError as exc:
         code = exc.code
+        headers = {}
+        try:
+            headers = {str(k).lower(): str(v).lower() for k, v in (exc.headers or {}).items()}
+        except Exception:
+            pass
+        body = b""
+        try:
+            body = exc.read(20000)
+        except Exception:
+            pass
         try:
             exc.close()
         except Exception:
             pass
+        body_low = body.lower()
+        cf_challenge = (
+            headers.get("cf-mitigated") == "challenge"
+            or b"just a moment" in body_low
+            or b"challenges.cloudflare.com" in body_low
+            or (code == 403 and headers.get("server") == "cloudflare")
+        )
+        if code in (403, 429, 503) and cf_challenge:
+            raise CloudflareBlockedError(_cloudflare_message(code))
         raise SourceFetchError("Сервер вернул HTTP {}".format(code))
     except Exception as exc:
+        if isinstance(exc, SourceFetchError):
+            raise
         raise SourceFetchError("Не удалось загрузить JSON: {}".format(exc))
 
     if not data.strip():
         raise SourceFetchError("Сервер вернул пустой ответ")
     if len(data) > MAX_FEED_BYTES:
         raise SourceFetchError("JSON-файл слишком большой (больше 64 МБ)")
+    head_low = data[:20000].lower()
+    if b"challenges.cloudflare.com" in head_low or b"<title>just a moment" in head_low:
+        raise CloudflareBlockedError(_cloudflare_message())
     return data
 
 
 def decode_json_bytes(raw):
     """Декодирует JSON: UTF-8 с BOM / без BOM, запасной вариант — cp1251."""
     if isinstance(raw, str):
-        text = raw
+        text = raw.lstrip("\ufeff").strip()
         try:
             return json.loads(text)
         except Exception as exc:
