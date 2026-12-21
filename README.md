@@ -59,7 +59,7 @@
 
 ### Версия 1.1.5 — Windows 11 Fluent + Hydra-сетка
 
-Отдельная версия с новым дизайном: тёмная палитра Windows 11 Mica, акцент `#60CDFF`, скруглённые кнопки и поля, а библиотека — сетка вертикальных обложек как в Hydra Launcher (бейджи коллекций, ★ избранное, ▶ запуск на обложке и карточка игры по клику). Все возможности 2.2.0 внутри. Подробности — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
+Отдельная версия с новым дизайном: тёмная палитра Windows 11 Mica, акцент `#60CDFF`, скруглённые кнопки и поля, а библиотека — сетка вертикальных обложек как в Hydra Launcher (бейджи коллекций, ★ избранное, ▶ запуск на обложке и карточка игры по клику). Каталог бесплатных игр убран — в лаунчере остались **Библиотека**, **Загрузки**, **Sources** и **Настройки**. Подробности — в [`Sunshine 1.1.5/README.md`](Sunshine%201.1.5/README.md).
 
 ![Библиотека 1.1.5 — сетка как в Hydra](Sunshine%201.1.5/docs/screenshots/library.png)
 
@@ -67,9 +67,9 @@
 | :---: | :---: |
 | ![Карточка игры](Sunshine%201.1.5/docs/screenshots/game-details.png) | ![Игры по ссылке Hydra](Sunshine%201.1.5/docs/screenshots/hydra-link.png) |
 
-| Загрузки 1.1.5 | Настройки 1.1.5 |
+| Загрузки 1.1.5 | Sources 1.1.5 |
 | :---: | :---: |
-| ![Загрузки 1.1.5](Sunshine%201.1.5/docs/screenshots/downloads.png) | ![Настройки 1.1.5](Sunshine%201.1.5/docs/screenshots/settings.png) |
+| ![Загрузки 1.1.5](Sunshine%201.1.5/docs/screenshots/downloads.png) | ![Sources 1.1.5](Sunshine%201.1.5/docs/screenshots/sources.png) |
 
 ### Скриншоты первой версии (v1.0.0)
 

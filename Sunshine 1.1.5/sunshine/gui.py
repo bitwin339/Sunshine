@@ -20,7 +20,6 @@ import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
-from .catalog import CATALOG
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -1667,11 +1666,11 @@ class SourcesPage(tk.Frame):
         top.pack(fill="x")
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="Источники JSON", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Sources", bg=C.bg, fg=C.text, font=font(22, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
             left,
-            text="Подключайте JSON-фиды с играми и ссылками — формат Download Sources как в Hydra Launcher",
-            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=560,
+            text="Источники игр в формате JSON (Hydra Launcher Download Sources): подключайте ссылки и скачивайте игры",
+            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=620,
         ).pack(anchor="w", pady=(3, 0))
         right = tk.Frame(top, bg=C.bg)
         right.pack(side="right", anchor="n")
@@ -2087,70 +2086,6 @@ class SourcesPage(tk.Frame):
         ).pack(side="left", padx=(0, 6))
 
 
-class CatalogPage(tk.Frame):
-    """Страница «Каталог» с бесплатными играми и официальными ссылками."""
-
-    def __init__(self, parent, app):
-        super().__init__(parent, bg=C.bg)
-        self.app = app
-        self._photo_refs = []
-
-        header = tk.Frame(self, bg=C.bg)
-        header.pack(fill="x", padx=28, pady=(22, 8))
-        tk.Label(header, text="Каталог бесплатных игр", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(
-            anchor="w"
-        )
-        tk.Label(
-            header,
-            text="Открытые и бесплатные проекты. Кнопка открывает официальный сайт в браузере.",
-            bg=C.bg, fg=C.muted, font=font(9), anchor="w", justify="left",
-        ).pack(anchor="w", pady=(3, 0))
-
-        self.scroll = ScrollableFrame(self, bg=C.bg)
-        self.scroll.pack(fill="both", expand=True, padx=(28, 12), pady=(8, 14))
-        for item in CATALOG:
-            self._build_card(item)
-
-    def on_show(self):
-        self.scroll.scroll_to_top()
-
-    def _build_card(self, item):
-        card = tk.Frame(
-            self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
-            padx=16, pady=14,
-        )
-        card.pack(fill="x", pady=(0, 10))
-
-        left = tk.Frame(card, bg=C.card)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 14))
-        top = tk.Frame(left, bg=C.card)
-        top.pack(fill="x")
-        tk.Label(top, text=item["name"], bg=C.card, fg=C.text, font=font(13, "bold")).pack(side="left")
-        tk.Label(
-            top, text=item["genre"], bg=C.accent_soft, fg=C.text, font=font(8),
-            padx=8, pady=2,
-        ).pack(side="left", padx=(10, 0))
-        tk.Label(
-            left, text=item["description"], bg=C.card, fg=C.muted, font=font(9),
-            anchor="w", justify="left", wraplength=500,
-        ).pack(anchor="w", fill="x", pady=(7, 5))
-        tk.Label(left, text=item["license"], bg=C.card, fg=C.green, font=font(8), anchor="w").pack(anchor="w")
-
-        right = tk.Frame(card, bg=C.card)
-        right.pack(side="right", anchor="n")
-        make_button(
-            right, "Открыть сайт", lambda url=item["url"], name=item["name"]: self._open(url, name),
-            kind="secondary", width=13, padx=10, pady=6,
-        ).pack()
-
-    def _open(self, url, name):
-        try:
-            webbrowser.open(url)
-            self.app.set_status("Открыта страница: {}".format(name), temp=True)
-        except Exception as exc:
-            messagebox.showerror("Не удалось открыть ссылку", "{}\n\n{}".format(url, exc), parent=self.app.root)
-
-
 class SettingsPage(tk.Frame):
     """Страница «Настройки»."""
 
@@ -2421,8 +2356,7 @@ class LauncherApp:
         nav_items = [
             ("library", "Библиотека"),
             ("downloads", "Загрузки"),
-            ("sources", "Источники"),
-            ("catalog", "Каталог"),
+            ("sources", "Sources"),
             ("settings", "Настройки"),
         ]
         for key, title in nav_items:
@@ -2514,13 +2448,11 @@ class LauncherApp:
         self.library_page = LibraryPage(self.page_container, self)
         self.downloads_page = DownloadsPage(self.page_container, self)
         self.sources_page = SourcesPage(self.page_container, self)
-        self.catalog_page = CatalogPage(self.page_container, self)
         self.settings_page = SettingsPage(self.page_container, self)
         self._pages = {
             "library": self.library_page,
             "downloads": self.downloads_page,
             "sources": self.sources_page,
-            "catalog": self.catalog_page,
             "settings": self.settings_page,
         }
         for page in self._pages.values():
