@@ -3,13 +3,15 @@
 
 import os
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from sunshine import source_catalog, sources  # noqa: E402
+from sunshine import catalog_page, source_catalog, sources  # noqa: E402
+from sunshine.storage import LauncherStore  # noqa: E402
 
 
 class SourceCatalogTests(unittest.TestCase):
@@ -98,6 +100,67 @@ class SourceFeedDetectionTests(unittest.TestCase):
         )
         self.assertEqual(mirrors, ["https://cdn.jsdelivr.net/gh/user/repo@main/all_categories.json"])
         self.assertEqual(sources.backup_mirrors("https://example.org/a.json"), [])
+
+
+class CatalogAggregationTests(unittest.TestCase):
+    def test_parse_feed_keeps_cover_and_icon(self):
+        data = {
+            "name": "Feed",
+            "downloads": [{
+                "title": "Picture Game",
+                "uris": ["magnet:?xt=urn:btih:" + "a" * 40],
+                "coverUrl": "https://example.org/cover.jpg",
+                "icon": "https://example.org/icon.png",
+            }],
+        }
+        parsed = sources.parse_feed(data)
+        item = parsed["items"][0]
+        self.assertEqual(item.get("cover"), "https://example.org/cover.jpg")
+        self.assertEqual(item.get("icon"), "https://example.org/icon.png")
+
+    def test_aggregate_catalog_games_merges_and_filters(self):
+        tmp = tempfile.mkdtemp(prefix="catalog_test_")
+        try:
+            store = LauncherStore(os.path.join(tmp, "data"))
+            exe = os.path.join(tmp, "game.exe")
+            with open(exe, "wb") as fh:
+                fh.write(b"MZ" + b"0" * 128)
+            store.add_game("Shared Game", exe)
+            s1 = store.add_source("Source One", "https://example.org/one.json", "url")
+            s2 = store.add_source("Source Two", "https://example.org/two.json", "url")
+            store.save_source_items(s1["id"], [
+                {
+                    "title": "Shared Game",
+                    "uris": ["magnet:?xt=urn:btih:" + "b" * 40],
+                    "cover": "https://example.org/cover.jpg",
+                    "icon": "https://example.org/icon.png",
+                    "file_size": "2 GB",
+                },
+                {
+                    "title": "Just Another Feed",
+                    "uris": ["https://hydralinks.cloud/sources/fitgirl.json"],
+                },
+            ])
+            store.save_source_items(s2["id"], [{
+                "title": "Shared Game",
+                "uris": ["https://example.org/game.torrent"],
+                "description": "Shared description",
+            }])
+            entries = catalog_page.aggregate_catalog_games(store)
+            titles = [entry["title"] for entry in entries]
+            self.assertEqual(titles, ["Shared Game"])
+            entry = entries[0]
+            self.assertEqual(entry["source_count"], 2)
+            self.assertEqual(set(entry["sources"]), {"Source One", "Source Two"})
+            self.assertEqual(len(entry["uris"]), 2)
+            self.assertEqual(entry["cover"], "https://example.org/cover.jpg")
+            self.assertEqual(entry["icon"], "https://example.org/icon.png")
+            self.assertEqual(entry["description"], "Shared description")
+            self.assertIsNotNone(entry["library_game"])
+            self.assertEqual(entry["file_size"], "2 GB")
+        finally:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
 from .bigpicture import BigPictureWindow
+from .catalog_page import CatalogPage
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -2470,6 +2471,7 @@ class LauncherApp:
 
         nav_items = [
             ("library", "Библиотека"),
+            ("catalog", "Каталог"),
             ("downloads", "Загрузки"),
             ("sources", "Sources"),
             ("settings", "Настройки"),
@@ -2564,11 +2566,13 @@ class LauncherApp:
         status.grid(row=2, column=0, sticky="ew")
 
         self.library_page = LibraryPage(self.page_container, self)
+        self.catalog_page = CatalogPage(self.page_container, self)
         self.downloads_page = DownloadsPage(self.page_container, self)
         self.sources_page = SourcesPage(self.page_container, self)
         self.settings_page = SettingsPage(self.page_container, self)
         self._pages = {
             "library": self.library_page,
+            "catalog": self.catalog_page,
             "downloads": self.downloads_page,
             "sources": self.sources_page,
             "settings": self.settings_page,
@@ -3494,6 +3498,22 @@ class LauncherApp:
         self.sources_page.refresh(force=True)
         self.set_status("Источник «{}» удалён".format(source.get("name", "")), temp=True)
 
+    def open_catalog_entry(self, entry):
+        """Открывает список ссылок для игры из страницы «Каталог»."""
+        uris = list(entry.get("uris") or [])
+        if not uris:
+            return
+        item = {
+            "title": entry.get("title") or "Без названия",
+            "description": entry.get("description") or "",
+            "file_size": entry.get("file_size") or "",
+            "upload_date": entry.get("upload_date") or "",
+            "uris": uris,
+        }
+        names = entry.get("sources") or []
+        source_name = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
+        self._open_hydra_item("Sources: " + source_name if source_name else "Sources", item, "")
+
     def open_source_item(self, source_id, index):
         source = self.store.get_source(source_id)
         if source is None:
@@ -3884,6 +3904,7 @@ class LauncherApp:
                 self.library_page.refresh()
                 self.set_status("Игра завершена — наигранное время сохранено", temp=True)
             self.downloads_page.refresh(force=False)
+            self.catalog_page.refresh(force=False)
             self._update_nav_badges()
         except Exception as exc:
             log_error(self.store, "tick", exc)

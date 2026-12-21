@@ -306,6 +306,21 @@ def _normalize_entry(entry):
     description = entry.get("description", entry.get("desc", entry.get("summary", entry.get("описание", ""))))
     if isinstance(description, str) and description.strip():
         item["description"] = description.strip()
+    # Необязательные картинки/иконки из JSON-источника (URL или локальный путь).
+    for out_key, keys in (
+        ("cover", (
+            "cover", "coverUrl", "cover_url", "image", "imageUrl", "image_url",
+            "poster", "posterUrl", "poster_url", "banner", "bannerUrl", "picture",
+            "pictureUrl", "обложка", "картинка",
+        )),
+        ("icon", ("icon", "iconUrl", "icon_url", "logo", "logoUrl", "logo_url", "иконка")),
+    ):
+        try:
+            value = _first_str(entry, keys)
+        except Exception:
+            value = ""
+        if value:
+            item[out_key] = value
     return item
 
 

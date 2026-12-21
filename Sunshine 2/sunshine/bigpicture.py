@@ -12,6 +12,7 @@ Start — сменить экран, B — назад, Back — выход из 
 """
 
 import ctypes
+import io
 import math
 import os
 import re
@@ -415,6 +416,36 @@ def _rounded_photo(image, radius):
     result = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     result.paste(image.convert("RGBA"), (0, 0), mask)
     return ImageTk.PhotoImage(result)
+
+
+def build_cover_from_bytes(raw, width, height, radius):
+    """Строит скруглённую обложку из байтов изображения (Pillow)."""
+    if not HAS_PIL or not raw:
+        return None
+    try:
+        image = Image.open(io.BytesIO(raw))
+        image.load()
+        if image.mode not in ("RGB", "RGBA"):
+            image = image.convert("RGB")
+        resample = getattr(Image, "LANCZOS", getattr(Image, "BICUBIC", 1))
+        image = ImageOps.fit(image, (max(16, int(width)), max(16, int(height))), method=resample, centering=(0.5, 0.45))
+        if image.mode == "RGBA":
+            base = Image.new("RGB", image.size, C.card_alt)
+            base.paste(image, mask=image.split()[3])
+            image = base
+        return _rounded_photo(image, radius)
+    except Exception:
+        return None
+
+
+def make_placeholder_cover(title, width, height, radius):
+    """Сгенерированная обложка-заглушка с инициалами для игр без картинки."""
+    return _build_placeholder_poster(title, width, height, radius)
+
+
+def load_rounded_cover(path, width, height, radius):
+    """Загружает локальную обложку и скругляет углы."""
+    return _load_cover_rounded(path, width, height, radius)
 
 
 def _load_cover_rounded(path, width, height, radius):
