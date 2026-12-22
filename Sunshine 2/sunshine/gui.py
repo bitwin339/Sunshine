@@ -19,7 +19,13 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
-from .bigpicture import BigPictureWindow, normalize_title, plural_sources, round_rect_points
+from .bigpicture import (
+    BigPictureWindow,
+    load_rounded_cover,
+    normalize_title,
+    plural_sources,
+    round_rect_points,
+)
 from .catalog_page import CatalogPage
 from .cover_service import clean_game_title
 from .sources import (
@@ -58,7 +64,7 @@ from .torrents import (
     human_size,
     open_external,
 )
-from .widgets import ProgressBar, ScrollableFrame, make_button, make_checkbutton, make_entry
+from .widgets import ProgressBar, RoundedCard, ScrollableFrame, make_button, make_checkbutton, make_entry
 
 try:
     from PIL import Image, ImageTk
@@ -814,7 +820,7 @@ class CatalogGameDialog(BaseDialog):
         photo = None
         try:
             photo = self.app.catalog_page.request_cover(
-                entry, self.COVER_W, self.COVER_H, 14, apply_photo,
+                entry, self.COVER_W, self.COVER_H, 18, apply_photo,
             )
         except Exception:
             photo = None
@@ -828,7 +834,7 @@ class CatalogGameDialog(BaseDialog):
         if installed:
             status_text, status_color = "✓ В библиотеке · игра готова к запуску", C.green
         elif in_library:
-            status_text, status_color = "⏳ В библиотеке · ожидает загрузки", C.yellow
+            status_text, status_color = "В библиотеке · ожидает загрузки", C.yellow
         else:
             status_text, status_color = (
                 "Сначала добавьте игру в библиотеку — после этого откроется скачивание и запуск", C.accent,
@@ -879,7 +885,7 @@ class CatalogGameDialog(BaseDialog):
                     buttons, "Скачать ещё раз", self._download, kind="secondary", padx=14, pady=8,
                 ).pack(side="left", padx=(8, 0))
             else:
-                make_button(buttons, "⬇  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
+                make_button(buttons, "↓  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
             make_button(
                 buttons, "Показать в библиотеке", self._show_in_library,
                 kind="secondary", padx=14, pady=8,
@@ -899,7 +905,7 @@ class CatalogGameDialog(BaseDialog):
                 canvas.create_image(w // 2, h // 2, image=photo)
             else:
                 canvas.create_polygon(
-                    round_rect_points(0, 0, w, h, 14), smooth=True, fill=C.card_alt, outline="",
+                    round_rect_points(0, 0, w, h, 18), smooth=True, fill=C.card_alt, outline="",
                 )
                 canvas.create_text(
                     w // 2, h // 2 - 6, text=initials_for_title(self.entry.get("title", "")),
@@ -1394,26 +1400,27 @@ class LibraryPage(tk.Frame):
             make_button(box, "Показать все игры", self._reset_filters, kind="secondary").pack(pady=(16, 0))
 
     def _build_card(self, game):
-        card = tk.Frame(
-            self.scroll.body, bg=C.card, highlightthickness=1, highlightbackground=C.border,
-            highlightcolor=C.border, padx=14, pady=12,
+        card = RoundedCard(
+            self.scroll.body, bg=C.card, border=C.border, radius=20, inset=8, padx=14, pady=12,
         )
-        card.pack(fill="x", pady=(0, 10))
+        card.pack(fill="x", pady=(0, 12))
+        body = card.body
 
-        cover = tk.Frame(card, bg=C.card_alt, width=92, height=122)
+        cover = tk.Canvas(body, width=92, height=122, bg=C.card, highlightthickness=0, bd=0)
         cover.pack(side="left")
-        cover.pack_propagate(False)
-        photo = load_photo(self.app.store.cover_path(game), 92, 122)
+        photo = load_rounded_cover(self.app.store.cover_path(game), 92, 122, 16)
         if photo is not None:
             self._photo_refs.append(photo)
-            tk.Label(cover, image=photo, bg=C.card_alt, bd=0).pack(fill="both", expand=True)
+            cover.create_image(46, 61, image=photo)
         else:
-            tk.Label(
-                cover, text=initials_for_title(game.get("title", "")), bg=C.accent_soft,
-                fg=C.accent, font=font(24, "bold"),
-            ).pack(fill="both", expand=True)
+            cover.create_polygon(
+                round_rect_points(0, 0, 92, 122, 16), smooth=True, fill=C.accent_soft, outline="",
+            )
+            cover.create_text(
+                46, 61, text=initials_for_title(game.get("title", "")), fill=C.accent, font=font(24, "bold"),
+            )
 
-        info = tk.Frame(card, bg=C.card)
+        info = tk.Frame(body, bg=C.card)
         info.pack(side="left", fill="both", expand=True, padx=(16, 12))
         tk.Label(
             info, text=game.get("title", "Без названия"), bg=C.card, fg=C.text,
@@ -1437,20 +1444,21 @@ class LibraryPage(tk.Frame):
             anchor="w", justify="left", wraplength=420,
         ).pack(anchor="w", fill="x", pady=(6, 8))
 
+        awaiting = not (game.get("exe") or "").strip()
+        file_text = "Файл ещё не скачан" if awaiting else shorten_path(game.get("exe", ""), 64)
         tk.Label(
-            info, text=shorten_path(game.get("exe", ""), 64), bg=C.card, fg=C.dim,
+            info, text=file_text, bg=C.card, fg=C.dim,
             font=font(8), anchor="w", justify="left",
         ).pack(anchor="w", fill="x")
 
         game_id = game["id"]
         running = self.app.is_game_running(game_id)
-        awaiting = not (game.get("exe") or "").strip()
         playtime = int(game.get("playtime_seconds") or 0)
         last_played = (game.get("last_played") or "").strip()
         if running:
             meta = "Игра запущена сейчас"
         elif awaiting:
-            meta = "Ожидает загрузки — скачайте игру через «Каталог»"
+            meta = "Ожидает загрузки — нажмите «Загрузить», чтобы выбрать ссылку"
         else:
             parts = []
             if playtime > 0:
@@ -1464,14 +1472,21 @@ class LibraryPage(tk.Frame):
             font=font(8, "bold" if (running or awaiting) else "normal"), anchor="w",
         ).pack(anchor="w", fill="x", pady=(3, 0))
 
-        actions = tk.Frame(card, bg=C.card)
+        actions = tk.Frame(body, bg=C.card)
         actions.pack(side="right", fill="y")
         top_actions = tk.Frame(actions, bg=C.card)
         top_actions.pack(fill="x", pady=(0, 3))
-        make_button(
-            top_actions, "Играть", lambda gid=game_id: self.app.play_game_by_id(gid),
-            kind="primary", width=9, padx=6, pady=6,
-        ).pack(side="left", fill="x", expand=True)
+        if awaiting:
+            primary_btn = make_button(
+                top_actions, "Загрузить", lambda gid=game_id: self.app.download_library_game(gid),
+                kind="primary", width=9, padx=6, pady=6,
+            )
+        else:
+            primary_btn = make_button(
+                top_actions, "Играть", lambda gid=game_id: self.app.play_game_by_id(gid),
+                kind="primary", width=9, padx=6, pady=6,
+            )
+        primary_btn.pack(side="left", fill="x", expand=True)
         favorite = bool(game.get("favorite"))
         star_btn = make_button(
             top_actions, "★" if favorite else "☆",
@@ -1480,10 +1495,11 @@ class LibraryPage(tk.Frame):
         )
         star_btn.configure(font=("Segoe UI Symbol", 12), fg=C.yellow if favorite else C.muted)
         star_btn.pack(side="left", padx=(3, 0))
-        make_button(
-            actions, "Папка", lambda gid=game_id: self.app.open_game_folder(gid),
-            kind="secondary", width=12, padx=8, pady=5,
-        ).pack(fill="x", pady=2)
+        if not awaiting:
+            make_button(
+                actions, "Папка", lambda gid=game_id: self.app.open_game_folder(gid),
+                kind="secondary", width=12, padx=8, pady=5,
+            ).pack(fill="x", pady=2)
         make_button(
             actions, "Изменить", lambda gid=game_id: self.app.edit_game_by_id(gid),
             kind="secondary", width=12, padx=8, pady=5,
@@ -3255,8 +3271,8 @@ class LauncherApp:
         elif action == "connect_source":
             self.connect_source_uri(uri, item.get("title"), open_games=True)
 
-    def _open_hydra_item(self, source_name, item, feed_url=""):
-        dialog = SourceItemDialog(self.root, {"name": source_name or "Hydra", "url": feed_url}, item)
+    def _open_hydra_item(self, source_name, item, feed_url="", parent=None):
+        dialog = SourceItemDialog(parent or self.root, {"name": source_name or "Hydra", "url": feed_url}, item)
         result = dialog.show()
         if result:
             self._download_from_source_item(item, result)
@@ -3550,6 +3566,7 @@ class LauncherApp:
             source="catalog",
             cover_source=cover_source,
             allow_missing_exe=True,
+            catalog_entry=entry,
         )
         if cover_source:
             try:
@@ -3565,7 +3582,7 @@ class LauncherApp:
         self.set_status("Игра «{}» добавлена в библиотеку — теперь её можно скачать".format(title), temp=True)
         return game
 
-    def _open_catalog_entry_links(self, entry):
+    def _open_catalog_entry_links(self, entry, parent=None):
         uris = list(entry.get("uris") or [])
         if not uris:
             return
@@ -3578,7 +3595,59 @@ class LauncherApp:
         }
         names = entry.get("sources") or []
         source_name = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
-        self._open_hydra_item("Sources: " + source_name if source_name else "Sources", item, "")
+        self._open_hydra_item(
+            "Sources: " + source_name if source_name else "Sources", item, "", parent=parent,
+        )
+
+    def download_library_game(self, game_id, parent=None):
+        """Открывает ссылки для скачивания игры из библиотеки (кнопка «Загрузить»)."""
+        game = self.store.get_game(game_id)
+        if game is None:
+            return False
+        if (game.get("exe") or "").strip():
+            self.play_game_by_id(game_id)
+            return True
+        links = list((game.get("catalog_entry") or {}).get("uris") or [])
+        sources = list((game.get("catalog_entry") or {}).get("sources") or [])
+        if not links:
+            try:
+                self.catalog_page.refresh(force=True)
+                target = normalize_title(game.get("title"))
+                for entry in self.catalog_page._entries:
+                    if normalize_title(entry.get("title")) == target and entry.get("uris"):
+                        links = list(entry.get("uris") or [])
+                        sources = list(entry.get("sources") or [])
+                        try:
+                            game["catalog_entry"] = {
+                                "uris": links, "sources": sources,
+                                "file_size": str(entry.get("file_size") or ""),
+                                "upload_date": str(entry.get("upload_date") or ""),
+                            }
+                            self.store.save_library()
+                        except Exception:
+                            pass
+                        break
+            except Exception:
+                links = []
+        if not links:
+            messagebox.showinfo(
+                "Ссылки не найдены",
+                "Для игры «{}» не сохранены ссылки для скачивания.\n\n"
+                "Откройте «Каталог», найдите игру и нажмите «Скачать» — после загрузки игра "
+                "автоматически привяжется к этой записи в библиотеке.".format(game.get("title", "")),
+                parent=parent or self.root,
+            )
+            return False
+        entry = {
+            "title": game.get("title") or "Без названия",
+            "description": game.get("description") or "",
+            "uris": links,
+            "sources": sources,
+            "file_size": (game.get("catalog_entry") or {}).get("file_size") or "",
+            "upload_date": (game.get("catalog_entry") or {}).get("upload_date") or "",
+        }
+        self._open_catalog_entry_links(entry, parent=parent)
+        return True
 
     def open_catalog_entry(self, entry):
         """Открывает карточку игры из «Каталога»: добавить в библиотеку → скачать → играть."""

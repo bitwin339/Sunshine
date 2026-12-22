@@ -35,7 +35,7 @@ class FluentButton(tk.Canvas):
     """Скруглённая кнопка в стиле Windows 11 с подсветкой при наведении."""
 
     def __init__(self, parent, text, command, bg, hover, fg, size=10, weight="normal",
-                 padx=14, pady=7, width=None, radius=8, anchor="center", state="normal",
+                 padx=14, pady=7, width=None, radius=12, anchor="center", state="normal",
                  font_obj=None, **_kwargs):
         self._parent_bg = _widget_bg(parent)
         super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, cursor="hand2")
@@ -186,7 +186,7 @@ class FluentEntry(tk.Canvas):
     def __init__(self, parent, textvariable=None, width=30, **kwargs):
         self._parent_bg = _widget_bg(parent)
         super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, height=self.HEIGHT)
-        self._radius = 8
+        self._radius = 12
         self._focused = False
         self._width_chars = width
         entry_kwargs = {
@@ -365,7 +365,7 @@ class FluentCheckbutton(tk.Canvas):
             box = 18
             x = 2
             y = (h - box) / 2.0
-            pts = round_rect_points(x, y, x + box, y + box, 4)
+            pts = round_rect_points(x, y, x + box, y + box, 6)
             self.create_polygon(
                 pts, smooth=True,
                 fill=C.accent if value else C.panel,
@@ -475,6 +475,64 @@ class ProgressBar(tk.Canvas):
             pass
 
 
+class RoundedCard(tk.Canvas):
+    """Скруглённая карточка-контейнер: фон рисуется на Canvas, содержимое — в self.body."""
+
+    def __init__(self, parent, bg=C.card, border=C.border, radius=20, inset=8,
+                 padx=14, pady=12, **kwargs):
+        self._parent_bg = _widget_bg(parent)
+        super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, **kwargs)
+        self._card_bg = bg
+        self._border = border
+        self._radius = radius
+        self._inset = inset
+        self._height = 0
+        self.body = tk.Frame(self, bg=bg, padx=padx, pady=pady)
+        self._win = self.create_window(inset, inset, anchor="nw", window=self.body)
+        self.body.bind("<Configure>", self._on_body_configure, add="+")
+        self.bind("<Configure>", self._on_canvas_configure, add="+")
+        self._redraw()
+
+    def _on_body_configure(self, _event=None):
+        try:
+            req_h = self.body.winfo_reqheight() + 2 * self._inset
+            if req_h != self._height:
+                self._height = req_h
+                super().configure(height=req_h)
+        except tk.TclError:
+            pass
+        self._redraw()
+
+    def _on_canvas_configure(self, event=None):
+        try:
+            w = event.width if event is not None else self.winfo_width()
+            if w > 2 * self._inset:
+                self.itemconfigure(self._win, width=w - 2 * self._inset)
+        except tk.TclError:
+            pass
+        self._redraw()
+
+    def _redraw(self):
+        try:
+            self.delete("bgshape")
+            w = self.winfo_width()
+            h = self.winfo_height()
+            if w <= 1:
+                w = self.winfo_reqwidth()
+            if h <= 1:
+                h = self._height or self.winfo_reqheight()
+            if w <= 2 or h <= 2:
+                return
+            pts = round_rect_points(1, 1, w - 1, h - 1, self._radius)
+            poly = self.create_polygon(
+                pts, smooth=True, fill=self._card_bg, outline=self._border,
+                width=1, tags="bgshape",
+            )
+            self.tag_lower(poly)
+        except tk.TclError:
+            pass
+
+
 _BUTTON_STYLES = {
     "primary": (C.accent, C.accent_hover, C.accent_text),
     "secondary": ("#323232", "#3f3f3f", C.text),
@@ -492,7 +550,7 @@ def make_button(parent, text, command, kind="primary", size=10, padx=14, pady=7,
         bg = _widget_bg(parent)
     width = kwargs.pop("width", None)
     anchor = kwargs.pop("anchor", "center")
-    radius = kwargs.pop("radius", 8)
+    radius = kwargs.pop("radius", 12)
     state = kwargs.pop("state", "normal")
     font_obj = kwargs.pop("font", None)
     if "fg" in kwargs:

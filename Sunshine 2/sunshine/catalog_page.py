@@ -520,7 +520,7 @@ class CatalogPage(tk.Frame):
                 cache_key = ("file", cover_path, self.CARD_W, self.COVER_H)
                 photo = self._cover_photos.get(cache_key)
                 if photo is None:
-                    photo = load_rounded_cover(cover_path, self.CARD_W, self.COVER_H, 14)
+                    photo = load_rounded_cover(cover_path, self.CARD_W, self.COVER_H, 18)
                     if photo is not None:
                         self._cover_photos[cache_key] = photo
         if photo is None and self._steam is not None:
@@ -529,7 +529,7 @@ class CatalogPage(tk.Frame):
             if cached_raw:
                 photo = self._cover_photos.get(steam_cache_key)
                 if photo is None:
-                    photo = build_cover_from_bytes(cached_raw, self.CARD_W, self.COVER_H, 14)
+                    photo = build_cover_from_bytes(cached_raw, self.CARD_W, self.COVER_H, 18)
                     if photo is not None:
                         self._cover_photos[steam_cache_key] = photo
         used_placeholder = False
@@ -537,7 +537,7 @@ class CatalogPage(tk.Frame):
             cache_key = ("ph", normalize_title(title_for_cover), self.CARD_W, self.COVER_H)
             photo = self._cover_photos.get(cache_key)
             if photo is None:
-                photo = make_placeholder_cover(title_for_cover, self.CARD_W, self.COVER_H, 14)
+                photo = make_placeholder_cover(title_for_cover, self.CARD_W, self.COVER_H, 18)
                 if photo is not None:
                     self._cover_photos[cache_key] = photo
             used_placeholder = True
@@ -547,7 +547,7 @@ class CatalogPage(tk.Frame):
         def on_steam_loaded(_key, raw):
             if not raw:
                 return
-            loaded = build_cover_from_bytes(raw, self.CARD_W, self.COVER_H, 14)
+            loaded = build_cover_from_bytes(raw, self.CARD_W, self.COVER_H, 18)
             if loaded is None:
                 return
             self._cover_photos[steam_cache_key] = loaded
@@ -647,7 +647,7 @@ class CatalogPage(tk.Frame):
                 canvas.create_image(w // 2, h // 2, image=photo)
             else:
                 canvas.create_polygon(
-                    round_rect_points(0, 0, w, h, 14), smooth=True, fill=C.card_alt, outline="",
+                    round_rect_points(0, 0, w, h, 18), smooth=True, fill=C.card_alt, outline="",
                 )
                 canvas.create_text(
                     w // 2, h // 2 - 6, text=initials_for_title(entry.get("title", "")),
@@ -672,7 +672,7 @@ class CatalogPage(tk.Frame):
                 )
             if hover:
                 canvas.create_polygon(
-                    round_rect_points(2, 2, w - 2, h - 2, 13), smooth=True,
+                    round_rect_points(2, 2, w - 2, h - 2, 17), smooth=True,
                     outline=C.accent, width=2, fill="",
                 )
         except tk.TclError:

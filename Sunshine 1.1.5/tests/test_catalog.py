@@ -120,9 +120,20 @@ class PlaceholderLibraryTests(unittest.TestCase):
             store = LauncherStore(os.path.join(tmp, "data"))
             with self.assertRaises(ValueError):
                 store.add_game("No Exe", "")
-            game = store.add_game("Catalog Game", "", description="Из каталога", source="catalog", allow_missing_exe=True)
+            catalog_entry = {
+                "uris": ["magnet:?xt=urn:btih:" + "a" * 40],
+                "sources": ["Demo Source"],
+                "file_size": "1.0 GB",
+                "upload_date": "2026-12-22",
+            }
+            game = store.add_game(
+                "Catalog Game", "", description="Из каталога", source="catalog",
+                allow_missing_exe=True, catalog_entry=catalog_entry,
+            )
             self.assertEqual(game["exe"], "")
             self.assertEqual(game["source"], "catalog")
+            self.assertEqual(game["catalog_entry"]["uris"], catalog_entry["uris"])
+            self.assertEqual(game["catalog_entry"]["sources"], ["Demo Source"])
             exe = os.path.join(tmp, "downloaded.exe")
             updated = store.update_game(game["id"], {"exe": exe, "workdir": ""})
             self.assertEqual(updated["exe"], os.path.abspath(exe))

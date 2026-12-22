@@ -1784,7 +1784,7 @@ class BigPictureWindow(tk.Toplevel):
         kind, _idx, item = self._active_home_entry()
         info = self._hero_info(kind, item) if kind else None
         hx, hy, hw, hh = m["hero_x"], m["hero_y"] - self._page_scroll, m["hero_w"], m["hero_h"]
-        radius = int(round(20 * s))
+        radius = int(round(24 * s))
         # фон-подложка
         c.create_polygon(
             round_rect_points(hx, hy, hx + hw, hy + hh, radius), smooth=True,
@@ -1923,7 +1923,7 @@ class BigPictureWindow(tk.Toplevel):
             # постеры
             poster_w, poster_h = m["poster_w"], m["poster_h"]
             gap = m["poster_gap"]
-            radius = int(round(14 * s))
+            radius = int(round(18 * s))
             scroll = self._row_scroll.get(key, 0.0)
             active_key = self._active_row_key()
             active_sel = self._home_sel.get(key, 0)
@@ -2100,7 +2100,7 @@ class BigPictureWindow(tk.Toplevel):
         start_x = m["start_x"]
         pad_top = m["pad_top"]
         scroll_y = self._lib_scroll
-        radius = int(round(16 * s))
+        radius = int(round(20 * s))
         accent_text = getattr(C, "accent_text", "#06131c")
         badge_font = font(max(8, int(round(9 * s))), "bold")
         title_font_normal = font(max(10, int(round(13 * s))))
@@ -2309,8 +2309,8 @@ class BigPictureWindow(tk.Toplevel):
             y1 = cy
             y2 = cy + btn_h
             c.create_polygon(
-                round_rect_points(int(round(9 * s)), y1, rail_w - int(round(9 * s)), y2,
-                                  int(round(12 * s))), smooth=True,
+                round_rect_points(int(round(8 * s)), y1, rail_w - int(round(8 * s)), y2,
+                                  int(round(16 * s))), smooth=True,
                 fill=base, outline="", tags=(tag, tag + "_bg"),
             )
             color = C.accent if active else C.muted
@@ -2336,8 +2336,8 @@ class BigPictureWindow(tk.Toplevel):
         base = rail_bg
         hover = C.card_hover
         c.create_polygon(
-            round_rect_points(int(round(9 * s)), y1, rail_w - int(round(9 * s)), y2,
-                              int(round(12 * s))), smooth=True,
+            round_rect_points(int(round(8 * s)), y1, rail_w - int(round(8 * s)), y2,
+                              int(round(16 * s))), smooth=True,
             fill=base, outline="", tags=(exit_tag, exit_tag + "_bg"),
         )
         cx = rail_w / 2.0
@@ -2570,7 +2570,7 @@ class BigPictureWindow(tk.Toplevel):
         cover_h = int(round(cover_w * 1.46))
         cover_x = x1 + pad
         cover_y = y1 + pad
-        radius = int(round(14 * s))
+        radius = int(round(18 * s))
         photo = self._poster_photo("lib", game, cover_w, cover_h, radius)
         if photo is not None:
             c.create_image(cover_x, cover_y, image=photo, anchor="nw")
@@ -3000,6 +3000,22 @@ class BigPictureWindow(tk.Toplevel):
     def _launch_game(self, game):
         if game is None:
             return
+        if not (game.get("exe") or "").strip():
+            opener = getattr(self.app, "download_library_game", None)
+            if opener is not None:
+                self._show_toast("Загрузить: {}".format(game.get("title") or ""))
+                try:
+                    opener(game.get("id"), parent=self)
+                except TypeError:
+                    try:
+                        opener(game.get("id"))
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+                self._apply_data(force=True)
+                self._draw()
+                return
         try:
             launched = bool(self.app.launch_game(game, parent=self))
         except TypeError:

@@ -250,7 +250,8 @@ class LauncherStore:
         return None
 
     def add_game(self, title, exe, args="", workdir="", description="", source="manual",
-                 cover_source=None, collection="", favorite=False, allow_missing_exe=False):
+                 cover_source=None, collection="", favorite=False, allow_missing_exe=False,
+                 catalog_entry=None):
         title = (title or "").strip()
         if not title:
             raise ValueError("Укажите название игры")
@@ -283,6 +284,16 @@ class LauncherStore:
             "favorite": bool(favorite),
             "playtime_seconds": 0,
         }
+        if catalog_entry:
+            try:
+                game["catalog_entry"] = {
+                    "uris": [str(u) for u in (catalog_entry.get("uris") or []) if u],
+                    "sources": [str(s) for s in (catalog_entry.get("sources") or []) if s],
+                    "file_size": str(catalog_entry.get("file_size") or ""),
+                    "upload_date": str(catalog_entry.get("upload_date") or ""),
+                }
+            except Exception:
+                pass
         self.library.append(game)
         self.save_library()
         return game
