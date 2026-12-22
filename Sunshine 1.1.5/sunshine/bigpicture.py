@@ -235,6 +235,43 @@ def compute_home_layout(width, height, scale=1.0):
     }
 
 
+def compute_downloads_layout(width, height, scale=1.0, rail_w=0, top_h=54, footer_h=44):
+    """Раскладка экрана «Загрузки» в Big Picture."""
+    width = max(640, int(width or 640))
+    height = max(480, int(height or 480))
+    s = clamp(float(scale or 1.0), 0.85, 1.9)
+    margin = int(round(28 * s))
+    content_x = int(rail_w) + margin
+    content_w = max(200, width - int(rail_w) - margin * 2)
+    pad_top = int(round(8 * s))
+    card_h = int(round(84 * s))
+    gap = int(round(10 * s))
+    row_h = card_h + gap
+    view_h = max(100, height - int(top_h) - int(footer_h))
+    return {
+        "scale": s, "width": width, "height": height, "rail_w": int(rail_w),
+        "top_h": int(top_h), "footer_h": int(footer_h), "margin": margin,
+        "content_x": content_x, "content_w": content_w, "pad_top": pad_top,
+        "card_h": card_h, "gap": gap, "row_h": row_h, "view_h": view_h,
+    }
+
+
+def format_bytes(value):
+    try:
+        number = float(value or 0)
+    except Exception:
+        return "0 Б"
+    if number <= 0:
+        return "0 Б"
+    for unit in ("Б", "КБ", "МБ", "ГБ", "ТБ"):
+        if number < 1024 or unit == "ТБ":
+            if unit == "Б":
+                return "{} Б".format(int(number))
+            return "{:.1f} {}".format(number, unit)
+        number /= 1024.0
+    return "{:.1f} ТБ".format(number)
+
+
 def compute_grid(width, height, scale=1.0, header_h=None, hero_h=None, footer_h=None, left=0):
     """Размеры и раскладка сетки плиток (используется экраном «Библиотека» и тестами)."""
     width = max(640, int(width or 640))
@@ -553,18 +590,16 @@ def _build_placeholder_hero(title, width, height, radius):
         return None
 
 
-def _build_hero_image(path, width, height, radius):
-    if not HAS_PIL:
-        return None
+def _hero_from_pil_image(image, width, height, radius):
     try:
-        image = Image.open(path)
-        image.load()
         if image.mode not in ("RGB", "RGBA"):
             image = image.convert("RGB")
         if image.mode == "RGBA":
             base = Image.new("RGB", image.size, C.card_alt)
             base.paste(image, mask=image.split()[3])
             image = base
+        width = max(16, int(width))
+        height = max(16, int(height))
         resample = getattr(Image, "LANCZOS", getattr(Image, "BICUBIC", 1))
         image = ImageOps.fit(image, (width, height), method=resample, centering=(0.5, 0.45))
         image = image.filter(ImageFilter.GaussianBlur(max(2.5, min(width, height) * 0.017)))
@@ -577,6 +612,29 @@ def _build_hero_image(path, width, height, radius):
         vgrad.putdata([int(105 * (y / 255.0)) for y in range(256)])
         image = Image.composite(dark, image, vgrad.resize((width, height)))
         return _rounded_photo(image, radius)
+    except Exception:
+        return None
+
+
+def _build_hero_image(path, width, height, radius):
+    if not HAS_PIL:
+        return None
+    try:
+        image = Image.open(path)
+        image.load()
+        return _hero_from_pil_image(image, width, height, radius)
+    except Exception:
+        return None
+
+
+def build_hero_from_bytes(raw, width, height, radius):
+    """Строит hero-баннер (размытие + затемнение) из байтов обложки."""
+    if not HAS_PIL or not raw:
+        return None
+    try:
+        image = Image.open(io.BytesIO(raw))
+        image.load()
+        return _hero_from_pil_image(image, width, height, radius)
     except Exception:
         return None
 
@@ -753,6 +811,7 @@ class BigPictureWindow(tk.Toplevel):
 
         self._home_metrics = None
         self._lib_metrics = None
+        self._dl_metrics = None
         self._metrics = None
         self._canvas_w = 1
         self._canvas_h = 1
@@ -771,6 +830,20 @@ class BigPictureWindow(tk.Toplevel):
         self._last_activity = time.monotonic()
         self._pad = GamepadPoller()
         self._clock_text = time.strftime("%H:%M")
+        self._steam = None
+        self._steam_raw = {}
+        self._steam_pending = set()
+        try:
+            from .cover_service import SteamCoverService
+            self._steam = SteamCoverService(self, self.app.store.data_dir)
+        except Exception:
+            self._steam = None
+        self._downloads = []
+        self._downloads_sig = None
+        self._dl_index = 0
+        self._dl_scroll = 0.0
+        self._dl_target = 0.0
+        self.view_placeholder = None
 
         self.title("{} — Big Picture".format(brand_title))
         self.configure(bg=C.bg)
@@ -895,6 +968,7 @@ class BigPictureWindow(tk.Toplevel):
                         "key": key, "title": title, "description": "", "uris": [],
                         "sources": [], "source_count": 0, "file_size": "",
                         "upload_date": "", "refs": 0, "library_game": None,
+                        "cover": "", "icon": "",
                     }
                     groups[key] = entry
                     order.append(key)
@@ -906,6 +980,16 @@ class BigPictureWindow(tk.Toplevel):
                     entry["file_size"] = str(item.get("file_size"))
                 if not entry["upload_date"] and item.get("upload_date"):
                     entry["upload_date"] = str(item.get("upload_date"))
+                if not entry["cover"]:
+                    for field in ("cover", "image", "poster", "banner"):
+                        value = (item.get(field) or "").strip()
+                        if value:
+                            entry["cover"] = value
+                            break
+                if not entry["icon"]:
+                    value = (item.get("icon") or "").strip()
+                    if value:
+                        entry["icon"] = value
                 for uri in item.get("uris") or []:
                     if uri and uri not in entry["uris"]:
                         entry["uris"].append(uri)
@@ -1080,6 +1164,10 @@ class BigPictureWindow(tk.Toplevel):
             header_h=self._home_metrics["top_h"], hero_h=0,
             footer_h=self._home_metrics["footer_h"], left=self._home_metrics["rail_w"],
         )
+        self._dl_metrics = compute_downloads_layout(
+            w, h, scale, self._home_metrics["rail_w"],
+            self._home_metrics["top_h"], self._home_metrics["footer_h"],
+        )
         self._metrics = self._home_metrics
         self._wrap_cache = {}
         self._hero_cache = {}
@@ -1087,6 +1175,9 @@ class BigPictureWindow(tk.Toplevel):
         self._page_scroll = 0.0
         self._row_scroll = {"lib": 0.0, "src": 0.0}
         self._lib_scroll = 0.0
+        self._dl_scroll = 0.0
+        self._dl_target = 0.0
+        self._reload_downloads(force=False)
         self._sync_targets(animate=False)
         self._draw()
 
@@ -1116,10 +1207,12 @@ class BigPictureWindow(tk.Toplevel):
             )
         else:
             self._lib_target = 0.0
+        self._update_downloads_scroll_target()
         if not animate:
             self._page_scroll = self._page_target
             self._row_scroll = dict(self._row_target)
             self._lib_scroll = self._lib_target
+            self._dl_scroll = self._dl_target
             self._cancel_scroll_job()
         else:
             self._start_scroll_animation()
@@ -1136,7 +1229,8 @@ class BigPictureWindow(tk.Toplevel):
         if self._closed:
             return
         moving = abs(self._page_target - self._page_scroll) > 0.5 \
-            or abs(self._lib_target - self._lib_scroll) > 0.5
+            or abs(self._lib_target - self._lib_scroll) > 0.5 \
+            or abs(self._dl_target - self._dl_scroll) > 0.5
         for key in ("lib", "src"):
             if abs(self._row_target.get(key, 0.0) - self._row_scroll.get(key, 0.0)) > 0.5:
                 moving = True
@@ -1144,6 +1238,7 @@ class BigPictureWindow(tk.Toplevel):
             self._page_scroll = self._page_target
             self._row_scroll = dict(self._row_target)
             self._lib_scroll = self._lib_target
+            self._dl_scroll = self._dl_target
             self._draw()
             return
         if self._scroll_job is None:
@@ -1163,7 +1258,8 @@ class BigPictureWindow(tk.Toplevel):
 
         self._page_scroll, m1 = step(self._page_scroll, self._page_target)
         self._lib_scroll, m2 = step(self._lib_scroll, self._lib_target)
-        moving = moving or m1 or m2
+        self._dl_scroll, m3 = step(self._dl_scroll, self._dl_target)
+        moving = moving or m1 or m2 or m3
         for key in ("lib", "src"):
             value, more = step(self._row_scroll.get(key, 0.0), self._row_target.get(key, 0.0))
             self._row_scroll[key] = value
@@ -1185,7 +1281,243 @@ class BigPictureWindow(tk.Toplevel):
             self._page_target = float(clamp(self._page_target + delta, 0, limit))
             self._start_scroll_animation()
 
+    # ------------------------------------------------------------------ загрузки
+    def _downloads_signature(self):
+        try:
+            tasks = list(self.app.store.downloads or [])
+        except Exception:
+            tasks = []
+        sig = []
+        for task in tasks:
+            try:
+                progress = int(float(task.get("progress") or 0) * 1000)
+            except Exception:
+                progress = 0
+            try:
+                done_mb = int(task.get("done_bytes") or 0) // (1024 * 1024)
+            except Exception:
+                done_mb = 0
+            sig.append((
+                task.get("id"), task.get("status"), progress, done_mb,
+                task.get("name") or "", task.get("game_id") or "",
+                (task.get("error") or "")[:60],
+            ))
+        return tuple(sig)
+
+    def _reload_downloads(self, force=False):
+        try:
+            tasks = list(self.app.store.downloads or [])
+        except Exception:
+            tasks = []
+        sig = self._downloads_signature()
+        if not force and sig == self._downloads_sig:
+            return False
+        old_id = None
+        if self._downloads and 0 <= self._dl_index < len(self._downloads):
+            old_id = self._downloads[self._dl_index].get("id")
+        self._downloads = tasks
+        self._downloads_sig = sig
+        if old_id is not None:
+            found = None
+            for i, task in enumerate(tasks):
+                if task.get("id") == old_id:
+                    found = i
+                    break
+            if found is not None:
+                self._dl_index = found
+            else:
+                self._dl_index = int(clamp(self._dl_index, 0, max(0, len(tasks) - 1)))
+        else:
+            self._dl_index = int(clamp(self._dl_index, 0, max(0, len(tasks) - 1)))
+        return True
+
+    def _update_downloads_scroll_target(self):
+        m = self._dl_metrics
+        if m is None:
+            return
+        count = len(self._downloads)
+        if count <= 0:
+            self._dl_target = 0.0
+            return
+        self._dl_index = int(clamp(self._dl_index, 0, count - 1))
+        view = m["view_h"]
+        total = m["pad_top"] + count * m["row_h"] - m["gap"] + int(round(12 * m["scale"]))
+        limit = max(0, total - view)
+        top = m["pad_top"] + self._dl_index * m["row_h"]
+        bottom = top + m["card_h"]
+        pad = int(round(4 * m["scale"]))
+        target = self._dl_target
+        if top - pad < target:
+            target = top - pad
+        elif bottom + pad > target + view:
+            target = bottom + pad - view
+        self._dl_target = float(clamp(target, 0, limit))
+
+    def _downloads_move(self, action):
+        if not self._downloads:
+            return
+        count = len(self._downloads)
+        if action in ("up", "left"):
+            new = max(0, self._dl_index - 1)
+        elif action in ("down", "right"):
+            new = min(count - 1, self._dl_index + 1)
+        elif action == "home":
+            new = 0
+        elif action == "end":
+            new = count - 1
+        else:
+            return
+        if new != self._dl_index:
+            self._dl_index = new
+            self._update_downloads_scroll_target()
+            self._start_scroll_animation()
+            self._draw()
+
+    def _selected_download(self):
+        if not self._downloads:
+            return None
+        self._dl_index = int(clamp(self._dl_index, 0, len(self._downloads) - 1))
+        return self._downloads[self._dl_index]
+
+    def _refresh_downloads_view(self):
+        self._reload_downloads(force=True)
+        self._update_downloads_scroll_target()
+        self._dl_scroll = self._dl_target
+        self._draw()
+
+    def _downloads_primary(self):
+        task = self._selected_download()
+        if task is None:
+            return
+        tid = task.get("id")
+        status = task.get("status") or ""
+        name = task.get("name") or "Загрузка"
+        try:
+            if status in ("downloading", "queued", "paused"):
+                if status == "paused":
+                    self.app.resume_download(tid)
+                    self._show_toast("Продолжаю: {}".format(name))
+                else:
+                    self.app.pause_download(tid)
+                    self._show_toast("Пауза: {}".format(name))
+                self._refresh_downloads_view()
+            elif status == "error":
+                self.app.retry_download(tid)
+                self._show_toast("Повтор загрузки: {}".format(name))
+                self._refresh_downloads_view()
+            elif status == "finished":
+                if task.get("game_id"):
+                    self._launch_task_game(task)
+                else:
+                    self.app.import_finished_task(tid)
+                    self._refresh_downloads_view()
+            elif status == "external":
+                self.app.import_task_from_folder(tid)
+                self._refresh_downloads_view()
+        except Exception:
+            pass
+
+    def _launch_task_game(self, task):
+        tid = task.get("id")
+        name = task.get("name") or ""
+        try:
+            self.app.play_task_game(tid)
+            self._show_toast("Запуск: {}".format(name))
+        except Exception:
+            pass
+        self._refresh_downloads_view()
+
+    def _downloads_open_folder(self):
+        task = self._selected_download()
+        if task is None:
+            return
+        try:
+            self.app.open_task_folder(task.get("id"))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _download_status_info(task):
+        status = task.get("status") or ""
+        if status == "downloading":
+            return "Скачивается", C.accent
+        if status == "queued":
+            return "В очереди", C.accent
+        if status == "paused":
+            return "Пауза", C.yellow
+        if status == "finished":
+            return "Завершено", C.green
+        if status == "error":
+            return "Ошибка", C.red
+        if status == "external":
+            return "Внешний клиент", C.blue
+        return status or "—", C.muted
+
+    @staticmethod
+    def _download_meta_text(task):
+        status = task.get("status") or ""
+        try:
+            done = int(task.get("done_bytes") or 0)
+        except Exception:
+            done = 0
+        try:
+            total = int(task.get("total_bytes") or 0)
+        except Exception:
+            total = 0
+        try:
+            rate = int(task.get("download_rate") or 0)
+        except Exception:
+            rate = 0
+        try:
+            progress = float(task.get("progress") or 0)
+        except Exception:
+            progress = 0.0
+        if status == "finished":
+            text = "Готово"
+            if total or done:
+                text += "  ·  {}".format(format_bytes(total or done))
+            if task.get("game_id"):
+                text += "  ·  игра в библиотеке"
+            return text
+        if status == "error":
+            return "Ошибка: {}".format((task.get("error") or "неизвестная ошибка")[:130])
+        if status == "external":
+            return "Скачайте во внешнем торренте и импортируйте из папки"
+        if status == "paused":
+            return "Приостановлено  ·  {}%  ·  {} / {}".format(
+                int(progress * 100), format_bytes(done), format_bytes(total) if total else "?"
+            )
+        if status == "queued":
+            return "Ожидает начала загрузки"
+        parts = ["{}%".format(int(progress * 100))]
+        if total:
+            parts.append("{} / {}".format(format_bytes(done), format_bytes(total)))
+        if rate:
+            parts.append("{}/с".format(format_bytes(rate)))
+        return "  ·  ".join(parts)
+
+    @staticmethod
+    def _download_action_hint(task):
+        status = task.get("status") or ""
+        if status in ("downloading", "queued", "paused"):
+            return "Enter — пауза / продолжить"
+        if status == "error":
+            return "Enter — повторить"
+        if status == "finished":
+            return "Enter — играть" if task.get("game_id") else "Enter — добавить в библиотеку"
+        if status == "external":
+            return "Enter — импортировать из папки"
+        return ""
+
     # ------------------------------------------------------------------ обложки
+    def _title_cover_key(self, title):
+        if self._steam is not None:
+            try:
+                return self._steam._key(title)
+            except Exception:
+                pass
+        return normalize_title(title)
+
     def _cover_path_for(self, kind, item):
         try:
             if kind == "lib":
@@ -1193,37 +1525,96 @@ class BigPictureWindow(tk.Toplevel):
             lib = item.get("library_game")
             if lib:
                 return self.app.store.cover_path(lib)
+            cover = (item.get("cover") or "").strip()
+            if cover and not cover.lower().startswith(("http://", "https://")) and os.path.isfile(cover):
+                return cover
         except Exception:
             pass
         return None
 
+    def _steam_cover_bytes(self, title, allow_request=True):
+        if self._steam is None or not (title or "").strip():
+            return None
+        key = self._title_cover_key(title)
+        if not key:
+            return None
+        raw = self._steam_raw.get(key)
+        if raw:
+            return raw
+        try:
+            raw = self._steam.peek(title)
+        except Exception:
+            raw = None
+        if raw:
+            self._steam_raw[key] = raw
+            return raw
+        if allow_request and key not in self._steam_pending:
+            self._steam_pending.add(key)
+            try:
+                self._steam.get(title, self._on_steam_cover_loaded)
+            except Exception:
+                self._steam_pending.discard(key)
+        return None
+
+    def _on_steam_cover_loaded(self, key, raw):
+        self._steam_pending.discard(key)
+        if self._closed or not raw:
+            return
+        self._steam_raw[key] = raw
+        for ck in list(self._photo_cache.keys()):
+            if ck and ck[0] == key:
+                self._photo_cache.pop(ck, None)
+        for hk in list(self._hero_cache.keys()):
+            if hk and hk[0] == key:
+                self._hero_cache.pop(hk, None)
+        try:
+            self._draw()
+        except Exception:
+            pass
+
     def _poster_photo(self, kind, item, width, height, radius):
-        key_id = item.get("id") if kind == "lib" else "src:" + (item.get("key") or item.get("title") or "")
-        cache_key = (key_id, int(width), int(height), int(radius))
+        title = item.get("title") or ""
+        if item.get("cta") and kind == "src":
+            key_id = "cta:" + normalize_title(title)
+        else:
+            key_id = self._title_cover_key(title) or (
+                str(item.get("id")) if kind == "lib" else "src:" + str(item.get("key") or title)
+            )
+        cache_key = (key_id, int(width), int(height), int(radius), "poster")
         if cache_key in self._photo_cache:
             return self._photo_cache[cache_key]
         photo = None
         path = self._cover_path_for(kind, item)
         if path and os.path.isfile(path):
             photo = _load_cover_rounded(path, width, height, radius)
+        if photo is None and not (kind == "src" and item.get("cta")):
+            raw = self._steam_cover_bytes(title)
+            if raw:
+                photo = build_cover_from_bytes(raw, width, height, radius)
         if photo is None:
-            photo = _build_placeholder_poster(item.get("title") or "", width, height, radius)
+            photo = _build_placeholder_poster(title, width, height, radius)
         self._photo_cache[cache_key] = photo
         return photo
 
     def _hero_photo(self, kind, item, width, height, radius):
-        if kind == "lib":
-            key_id = "lib:" + str(item.get("id") or item.get("title") or "")
+        title = item.get("title") or ""
+        if item.get("cta") and kind == "src":
+            key_id = "cta:" + normalize_title(title)
         else:
-            key_id = "src:" + str(item.get("key") or item.get("title") or "")
-        cache_key = (key_id, int(width), int(height), int(radius))
+            key_id = self._title_cover_key(title) or (
+                "lib:" + str(item.get("id") or title) if kind == "lib" else "src:" + str(item.get("key") or title)
+            )
+        cache_key = (key_id, int(width), int(height), int(radius), "hero")
         if cache_key in self._hero_cache:
             return self._hero_cache[cache_key]
         photo = None
         path = self._cover_path_for(kind, item)
-        title = item.get("title") or ""
         if path and os.path.isfile(path):
             photo = _build_hero_image(path, width, height, radius)
+        if photo is None and not (kind == "src" and item.get("cta")):
+            raw = self._steam_cover_bytes(title)
+            if raw:
+                photo = build_hero_from_bytes(raw, width, height, radius)
         if photo is None:
             photo = _build_placeholder_hero(title, width, height, radius)
         self._hero_cache[cache_key] = photo
@@ -1261,6 +1652,8 @@ class BigPictureWindow(tk.Toplevel):
             self._draw_background(w, h)
             if self._view == "library":
                 self._draw_library_view()
+            elif self._view == "downloads":
+                self._draw_downloads_view()
             else:
                 self._draw_home_view()
             self._draw_rail()
@@ -1775,6 +2168,102 @@ class BigPictureWindow(tk.Toplevel):
                 anchor="nw", fill=C.text if focused else C.muted, font=tfont, tags=(tag,),
             )
 
+    # ------------------------------------------------------------------ экран «Загрузки»
+    def _draw_downloads_view(self):
+        m = self._dl_metrics
+        if m is None:
+            return
+        c = self.canvas
+        s = m["scale"]
+        h = m["height"]
+        top_h = m["top_h"]
+        footer_y = h - m["footer_h"]
+        if not self._downloads:
+            cx = m["content_x"] + m["content_w"] / 2.0
+            cy = top_h + m["view_h"] / 2.0 - int(round(30 * s))
+            c.create_text(
+                cx, cy - int(round(18 * s)), text="Загрузок пока нет",
+                fill=C.text, font=font(max(14, int(round(26 * s))), "bold"),
+            )
+            c.create_text(
+                cx, cy + int(round(22 * s)),
+                text="Добавьте magnet или .torrent в основном окне — загрузки появятся здесь.",
+                fill=C.muted, font=font(max(9, int(round(12 * s)))),
+            )
+            return
+
+        x1 = m["content_x"]
+        x2 = x1 + m["content_w"]
+        card_h = m["card_h"]
+        row_h = m["row_h"]
+        pad_top = m["pad_top"]
+        for i, task in enumerate(self._downloads):
+            y1 = top_h + pad_top + i * row_h - self._dl_scroll
+            y2 = y1 + card_h
+            if y2 < top_h - 4 or y1 > footer_y + 4:
+                continue
+            tag = "dl:{}".format(i)
+            focused = (i == self._dl_index)
+            c.create_polygon(
+                round_rect_points(x1, y1, x2, y2, int(round(12 * s))), smooth=True,
+                fill=C.card if focused else C.panel,
+                outline=C.accent if focused else C.border,
+                width=max(2, int(round(2 * s))) if focused else 1, tags=(tag,),
+            )
+            if focused:
+                c.create_polygon(
+                    round_rect_points(x1 + int(round(8 * s)), y1 + int(round(14 * s)),
+                                      x1 + int(round(12 * s)), y2 - int(round(14 * s)), int(round(2 * s))),
+                    smooth=True, fill=C.accent, outline="",
+                )
+            pad = int(round(20 * s))
+            status_text, status_color = self._download_status_info(task)
+            title_font = font(max(10, int(round(13 * s))), "bold")
+            c.create_text(
+                x1 + pad, y1 + int(round(13 * s)), text=task.get("name") or "Загрузка",
+                anchor="nw", fill=C.text, font=title_font, tags=(tag,),
+            )
+            c.create_text(
+                x2 - pad, y1 + int(round(13 * s)), text=status_text, anchor="ne",
+                fill=status_color, font=font(max(8, int(round(9 * s))), "bold"), tags=(tag,),
+            )
+            bar_x1 = x1 + pad
+            bar_x2 = x2 - pad
+            bar_y1 = y1 + int(round(42 * s))
+            bar_y2 = bar_y1 + int(round(8 * s))
+            c.create_polygon(
+                round_rect_points(bar_x1, bar_y1, bar_x2, bar_y2, (bar_y2 - bar_y1) / 2.0),
+                smooth=True, fill=C.card_alt, outline="", tags=(tag,),
+            )
+            status = task.get("status") or ""
+            try:
+                progress = float(task.get("progress") or 0)
+            except Exception:
+                progress = 0.0
+            if status == "finished":
+                progress = 1.0
+            progress = clamp(progress, 0.0, 1.0)
+            fill_color = (
+                C.green if status == "finished"
+                else (C.red if status == "error" else (C.yellow if status == "paused" else C.accent))
+            )
+            if progress > 0 and bar_x2 > bar_x1:
+                px2 = bar_x1 + max(bar_y2 - bar_y1, (bar_x2 - bar_x1) * progress)
+                c.create_polygon(
+                    round_rect_points(bar_x1, bar_y1, px2, bar_y2, (bar_y2 - bar_y1) / 2.0),
+                    smooth=True, fill=fill_color, outline="", tags=(tag,),
+                )
+            c.create_text(
+                bar_x1, y1 + int(round(57 * s)), text=self._download_meta_text(task),
+                anchor="nw", fill=C.muted, font=font(max(8, int(round(9 * s)))), tags=(tag,),
+            )
+            hint = self._download_action_hint(task)
+            if hint:
+                c.create_text(
+                    bar_x2, y1 + int(round(57 * s)), text=hint, anchor="ne",
+                    fill=C.dim, font=font(max(8, int(round(9 * s)))), tags=(tag,),
+                )
+
     # ------------------------------------------------------------------ рельс, верхняя и нижняя панели
     def _rail_bg(self):
         return C.sidebar
@@ -1810,6 +2299,7 @@ class BigPictureWindow(tk.Toplevel):
         items = [
             ("home", "Главная", "home"),
             ("library", "Библиотека", "grid"),
+            ("downloads", "Загрузки", "download"),
         ]
         for key, label, icon_kind in items:
             active = (self._view == key)
@@ -1877,6 +2367,18 @@ class BigPictureWindow(tk.Toplevel):
                         round_rect_points(x1, y1, x1 + cell, y1 + cell, max(2, int(round(2.5 * s)))),
                         smooth=True, fill=color, outline="",
                     )
+        elif kind == "download":
+            w = max(2, int(round(2.6 * s)))
+            c.create_line(cx, cy - size, cx, cy + size * 0.3, fill=color, width=w, capstyle="round")
+            c.create_line(
+                cx - size * 0.55, cy - size * 0.15, cx, cy + size * 0.32, cx + size * 0.55, cy - size * 0.15,
+                fill=color, width=w, joinstyle="round", capstyle="round",
+            )
+            c.create_line(
+                cx - size, cy + size * 0.5, cx - size, cy + size * 0.9,
+                cx + size, cy + size * 0.9, cx + size, cy + size * 0.5,
+                fill=color, width=w, joinstyle="round", capstyle="round",
+            )
         else:  # power
             w = max(2, int(round(2.6 * s)))
             rr = size
@@ -1968,13 +2470,21 @@ class BigPictureWindow(tk.Toplevel):
 
         if self._overlay:
             hints = [("←↑↓", "выбор"), ("Enter / A", "выбрать"), ("Esc / B", "назад")]
+        elif self._view == "downloads":
+            hints = [
+                ("←↑↓ / WASD", "выбор"),
+                ("Enter / A", "пауза · играть"),
+                ("I / X", "папка"),
+                ("Tab", "разделы"),
+                ("Esc / B", "выход"),
+            ]
         elif self._view == "library":
             hints = [
                 ("←↑↓→ / WASD", "выбор"),
                 ("Enter / A", "играть"),
                 ("I / X", "подробнее"),
                 ("F / Y", "избранное"),
-                ("Tab", "главная"),
+                ("Tab", "разделы"),
                 ("Esc / B", "выход"),
             ]
         else:
@@ -1983,7 +2493,7 @@ class BigPictureWindow(tk.Toplevel):
                 ("Enter / A", "играть"),
                 ("I / X", "подробнее"),
                 ("F / Y", "избранное"),
-                ("Tab", "библиотека"),
+                ("Tab", "разделы"),
                 ("Esc / B", "выход"),
             ]
         key_font = font(max(8, int(round(9 * s))), "bold")
@@ -2265,7 +2775,7 @@ class BigPictureWindow(tk.Toplevel):
         if tag in ("btn_primary", "btn_secondary", "btn_fav", "btn_exit", "nav:home", "nav:library",
                    "nav:exit", "crumb_home", "ov_bg", "ov_close", "ov_play", "ov_fav", "ov_panel"):
             return True
-        return tag.startswith(("rowleft:", "rowright:", "poster:", "tile:", "ov_row:", "ov_dl:",
+        return tag.startswith(("rowleft:", "rowright:", "poster:", "tile:", "dl:", "ov_row:", "ov_dl:",
                                 "ov_copy:", "ov_open:", "ov_connect:"))
 
     def _click_target(self, x, y):
@@ -2319,14 +2829,21 @@ class BigPictureWindow(tk.Toplevel):
 
     # ------------------------------------------------------------------ действия
     def _set_view(self, view):
-        if view not in ("home", "library"):
+        if view not in ("home", "library", "downloads"):
             return
         if self._overlay:
             self._overlay = None
         if view == self._view:
             return
         self._view = view
-        self._metrics = self._home_metrics if view == "home" else self._lib_metrics
+        if view == "library":
+            self._metrics = self._lib_metrics
+        else:
+            self._metrics = self._home_metrics
+        if view == "downloads":
+            self._reload_downloads(force=False)
+            self._dl_scroll = 0.0
+            self._dl_target = 0.0
         self._sync_targets(animate=False)
         self._draw()
 
@@ -2335,7 +2852,12 @@ class BigPictureWindow(tk.Toplevel):
             self._overlay = None
             self._draw()
             return
-        self._set_view("library" if self._view == "home" else "home")
+        views = ("home", "library", "downloads")
+        try:
+            index = views.index(self._view)
+        except ValueError:
+            index = 0
+        self._set_view(views[(index + 1) % len(views)])
 
     def _home_move(self, action):
         key = self._active_row_key()
@@ -2435,6 +2957,8 @@ class BigPictureWindow(tk.Toplevel):
             game = self._active_library_game()
             if game is not None:
                 self._launch_game(game)
+        elif self._view == "downloads":
+            self._downloads_primary()
         else:
             self._home_primary_action()
 
@@ -2442,6 +2966,9 @@ class BigPictureWindow(tk.Toplevel):
         if self._overlay:
             self._overlay = None
             self._draw()
+            return
+        if self._view == "downloads":
+            self._downloads_open_folder()
             return
         kind, _idx, item = self._active_home_entry()
         if self._view == "home" and kind == "src" and item is not None and item.get("cta"):
@@ -2452,6 +2979,8 @@ class BigPictureWindow(tk.Toplevel):
             self._open_details_overlay(game)
 
     def _favorite_action(self):
+        if self._view == "downloads":
+            return
         game = None
         if self._overlay and self._overlay.get("kind") == "details":
             game = self._active_library_game()
@@ -2660,6 +3189,8 @@ class BigPictureWindow(tk.Toplevel):
             return
         if self._view == "library":
             self._library_move(action)
+        elif self._view == "downloads":
+            self._downloads_move(action)
         else:
             self._home_move(action)
 
@@ -2671,7 +3202,7 @@ class BigPictureWindow(tk.Toplevel):
             if self._overlay:
                 self._overlay = None
                 self._draw()
-            elif self._view == "library":
+            elif self._view != "home":
                 self._set_view("home")
             else:
                 self.close()
@@ -2754,6 +3285,20 @@ class BigPictureWindow(tk.Toplevel):
         if target == "nav:library":
             self._set_view("library")
             return "break"
+        if target == "nav:downloads":
+            self._set_view("downloads")
+            return "break"
+        if target.startswith("dl:"):
+            try:
+                index = int(target.split(":", 1)[1])
+            except Exception:
+                return "break"
+            if 0 <= index < len(self._downloads):
+                self._dl_index = index
+                self._update_downloads_scroll_target()
+                self._start_scroll_animation()
+                self._draw()
+            return "break"
         if target == "btn_primary":
             if self._view == "library":
                 self._primary_action()
@@ -2815,6 +3360,15 @@ class BigPictureWindow(tk.Toplevel):
         target = self._click_target(event.x, event.y)
         if not target or self._overlay:
             return "break"
+        if target.startswith("dl:"):
+            try:
+                index = int(target.split(":", 1)[1])
+            except Exception:
+                return "break"
+            if 0 <= index < len(self._downloads):
+                self._dl_index = index
+                self._downloads_primary()
+            return "break"
         if target.startswith("poster:"):
             parts = target.split(":")
             if len(parts) == 3:
@@ -2849,6 +3403,9 @@ class BigPictureWindow(tk.Toplevel):
         if self._overlay or self._home_metrics is None:
             return "break"
         delta = -1 if event.delta > 0 else 1
+        if self._view == "downloads":
+            self._downloads_move("up" if delta < 0 else "down")
+            return "break"
         if self._view == "library":
             step = self._lib_metrics["row_h"] * 0.8 if self._lib_metrics else 80
         else:
@@ -2899,6 +3456,13 @@ class BigPictureWindow(tk.Toplevel):
             return
         try:
             self._apply_data(force=False)
+        except Exception:
+            pass
+        try:
+            if self._reload_downloads(force=False) and self._view == "downloads":
+                self._update_downloads_scroll_target()
+                self._start_scroll_animation()
+                self._draw()
         except Exception:
             pass
         self._schedule_refresh()

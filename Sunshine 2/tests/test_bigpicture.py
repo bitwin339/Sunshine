@@ -119,6 +119,41 @@ class HomeLayoutTests(unittest.TestCase):
         self.assertEqual(bigpicture.max_page_scroll(m, 0), 0)
 
 
+class BigPictureDownloadsTests(unittest.TestCase):
+    def test_downloads_layout(self):
+        m = bigpicture.compute_downloads_layout(1600, 900, 1.17, rail_w=91, top_h=63, footer_h=52)
+        self.assertEqual(m["content_x"], 91 + m["margin"])
+        self.assertGreater(m["content_w"], 1000)
+        self.assertEqual(m["row_h"], m["card_h"] + m["gap"])
+        self.assertGreater(m["view_h"], 300)
+        small = bigpicture.compute_downloads_layout(640, 480, 0.5, 50, 40, 36)
+        self.assertGreater(small["view_h"], 0)
+
+    def test_format_bytes(self):
+        self.assertEqual(bigpicture.format_bytes(0), "0 Б")
+        self.assertEqual(bigpicture.format_bytes(512), "512 Б")
+        self.assertEqual(bigpicture.format_bytes(1024 * 1024), "1.0 МБ")
+        self.assertEqual(bigpicture.format_bytes(5 * 1024 ** 3), "5.0 ГБ")
+        self.assertEqual(bigpicture.format_bytes("bad"), "0 Б")
+
+    def test_download_status_and_meta(self):
+        info = bigpicture.BigPictureWindow._download_status_info
+        self.assertEqual(info({"status": "finished"})[0], "Завершено")
+        self.assertEqual(info({"status": "paused"})[0], "Пауза")
+        self.assertEqual(info({"status": "error"})[0], "Ошибка")
+        meta = bigpicture.BigPictureWindow._download_meta_text
+        text = meta({"status": "downloading", "progress": 0.5, "done_bytes": 5 * 1024 ** 2,
+                     "total_bytes": 10 * 1024 ** 2, "download_rate": 1024 ** 2})
+        self.assertIn("50%", text)
+        self.assertIn("МБ/с", text)
+        finished = meta({"status": "finished", "total_bytes": 10 * 1024 ** 2, "game_id": "g1"})
+        self.assertIn("игра в библиотеке", finished)
+        hint = bigpicture.BigPictureWindow._download_action_hint
+        self.assertIn("пауза", hint({"status": "downloading"}))
+        self.assertIn("играть", hint({"status": "finished", "game_id": "g1"}))
+        self.assertIn("повторить", hint({"status": "error"}))
+
+
 class GamepadTests(unittest.TestCase):
     def _pad(self):
         pad = bigpicture.GamepadPoller()
