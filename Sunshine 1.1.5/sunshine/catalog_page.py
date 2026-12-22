@@ -23,6 +23,7 @@ from .bigpicture import (
     round_rect_points,
     _palette_for,
 )
+from .cover_service import SteamCoverService
 from .sources import looks_like_source_feed
 from .theme import C, font
 from .widgets import ScrollableFrame, make_button, make_entry
@@ -229,6 +230,10 @@ class CatalogPage(tk.Frame):
         self._photos = {}
         self._cover_photos = {}
         self._images = RemoteImageLoader(self)
+        try:
+            self._steam = SteamCoverService(self, self.app.store.data_dir)
+        except Exception:
+            self._steam = None
 
         header = tk.Frame(self, bg=C.bg)
         header.pack(fill="x", padx=28, pady=(22, 8))
@@ -265,7 +270,7 @@ class CatalogPage(tk.Frame):
         self.source_combo.pack(side="left")
         self.source_combo.bind("<<ComboboxSelected>>", lambda _e: self._filters_changed(immediate=True))
         tk.Label(
-            toolbar, text="Клик по карточке — ссылки для скачивания",
+            toolbar, text="Клик — ссылки для скачивания  ·  обложки подгружаются из Steam",
             bg=C.bg, fg=C.dim, font=font(8),
         ).pack(side="right")
         self.query.trace_add("write", lambda *_a: self._filters_changed(immediate=False))
@@ -470,6 +475,8 @@ class CatalogPage(tk.Frame):
             self._draw_cover(cover, entry, state.get("photo"), hover)
 
         cover_path = (entry.get("cover") or "").strip()
+        title_for_cover = entry.get("title") or ""
+        steam_cache_key = ("steam", normalize_title(title_for_cover), self.CARD_W, self.COVER_H)
         photo = None
         pending_cover = None
         if cover_path:
@@ -485,19 +492,47 @@ class CatalogPage(tk.Frame):
                     photo = load_rounded_cover(cover_path, self.CARD_W, self.COVER_H, 14)
                     if photo is not None:
                         self._cover_photos[cache_key] = photo
+        if photo is None and self._steam is not None:
+            # Уже найденная ранее обложка Steam из дискового кэша.
+            cached_raw = self._steam.peek(title_for_cover)
+            if cached_raw:
+                photo = self._cover_photos.get(steam_cache_key)
+                if photo is None:
+                    photo = build_cover_from_bytes(cached_raw, self.CARD_W, self.COVER_H, 14)
+                    if photo is not None:
+                        self._cover_photos[steam_cache_key] = photo
+        used_placeholder = False
         if photo is None:
-            cache_key = ("ph", normalize_title(entry.get("title")), self.CARD_W, self.COVER_H)
+            cache_key = ("ph", normalize_title(title_for_cover), self.CARD_W, self.COVER_H)
             photo = self._cover_photos.get(cache_key)
             if photo is None:
-                photo = make_placeholder_cover(entry.get("title") or "", self.CARD_W, self.COVER_H, 14)
+                photo = make_placeholder_cover(title_for_cover, self.CARD_W, self.COVER_H, 14)
                 if photo is not None:
                     self._cover_photos[cache_key] = photo
+            used_placeholder = True
         state["photo"] = photo
         draw_cover(False)
+
+        def on_steam_loaded(_key, raw):
+            if not raw:
+                return
+            loaded = build_cover_from_bytes(raw, self.CARD_W, self.COVER_H, 14)
+            if loaded is None:
+                return
+            self._cover_photos[steam_cache_key] = loaded
+            state["photo"] = loaded
+            try:
+                if cover.winfo_exists():
+                    self._draw_cover(cover, entry, loaded, False)
+            except Exception:
+                pass
 
         if pending_cover:
             def on_cover_loaded(_key, loaded_photo):
                 if loaded_photo is None:
+                    # Обложка по URL из JSON не загрузилась — ищем в Steam по названию.
+                    if used_placeholder and self._steam is not None:
+                        self._steam.get(title_for_cover, on_steam_loaded)
                     return
                 self._cover_photos[("url", pending_cover, self.CARD_W, self.COVER_H)] = loaded_photo
                 state["photo"] = loaded_photo
@@ -507,6 +542,8 @@ class CatalogPage(tk.Frame):
                 except Exception:
                     pass
             self._images.get(pending_cover, self.CARD_W, self.COVER_H, 14, on_cover_loaded)
+        elif used_placeholder and self._steam is not None:
+            self._steam.get(title_for_cover, on_steam_loaded)
 
         cover.bind("<Enter>", lambda _e: draw_cover(True))
         cover.bind("<Leave>", lambda _e: draw_cover(False))
