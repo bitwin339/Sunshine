@@ -1297,6 +1297,8 @@ class BigPictureWindow(tk.Toplevel):
                 running = False
             if running:
                 meta.append("Запущена сейчас")
+            elif not (game.get("exe") or "").strip():
+                meta.append("Ожидает загрузки")
             else:
                 playtime = int(game.get("playtime_seconds") or 0)
                 if playtime > 0:
@@ -1601,6 +1603,8 @@ class BigPictureWindow(tk.Toplevel):
                 pass
             if running:
                 return "Запущена сейчас", C.green
+            if not (item.get("exe") or "").strip():
+                return "Ожидает загрузки", C.yellow
             playtime = int(item.get("playtime_seconds") or 0)
             collection = (item.get("collection") or "").strip()
             parts = []

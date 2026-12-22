@@ -250,14 +250,14 @@ class LauncherStore:
         return None
 
     def add_game(self, title, exe, args="", workdir="", description="", source="manual",
-                 cover_source=None, collection="", favorite=False):
+                 cover_source=None, collection="", favorite=False, allow_missing_exe=False):
         title = (title or "").strip()
         if not title:
             raise ValueError("Укажите название игры")
         exe = (exe or "").strip()
-        if not exe:
+        if not exe and not allow_missing_exe:
             raise ValueError("Укажите путь к исполняемому файлу")
-        exe = os.path.abspath(exe)
+        exe = os.path.abspath(exe) if exe else ""
         workdir = os.path.abspath(workdir) if (workdir or "").strip() else ""
 
         game_id = uuid.uuid4().hex

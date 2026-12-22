@@ -113,6 +113,26 @@ class SourceFeedDetectionTests(unittest.TestCase):
         self.assertEqual(sources.backup_mirrors("https://example.org/a.json"), [])
 
 
+class PlaceholderLibraryTests(unittest.TestCase):
+    def test_add_game_without_exe_and_link_later(self):
+        tmp = tempfile.mkdtemp(prefix="placeholder_test_")
+        try:
+            store = LauncherStore(os.path.join(tmp, "data"))
+            with self.assertRaises(ValueError):
+                store.add_game("No Exe", "")
+            game = store.add_game("Catalog Game", "", description="Из каталога", source="catalog", allow_missing_exe=True)
+            self.assertEqual(game["exe"], "")
+            self.assertEqual(game["source"], "catalog")
+            exe = os.path.join(tmp, "downloaded.exe")
+            updated = store.update_game(game["id"], {"exe": exe, "workdir": ""})
+            self.assertEqual(updated["exe"], os.path.abspath(exe))
+            reloaded = LauncherStore(os.path.join(tmp, "data"))
+            self.assertEqual(reloaded.get_game(game["id"])["exe"], os.path.abspath(exe))
+        finally:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class CatalogAggregationTests(unittest.TestCase):
     def test_parse_feed_keeps_cover_and_icon(self):
         data = {

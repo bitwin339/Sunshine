@@ -19,8 +19,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import APP_NAME, __version__
-from .bigpicture import BigPictureWindow
+from .bigpicture import BigPictureWindow, normalize_title, plural_sources, round_rect_points
 from .catalog_page import CatalogPage
+from .cover_service import clean_game_title
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -750,6 +751,192 @@ class AddSourceDialog(BaseDialog):
         self.ok({"location": location, "kind": kind, "name": name})
 
 
+class CatalogGameDialog(BaseDialog):
+    """Карточка игры из «Каталога»: обложка, описание, добавление в библиотеку и скачивание."""
+
+    COVER_W = 190
+    COVER_H = 280
+
+    def __init__(self, parent, app, entry):
+        super().__init__(parent, "Карточка игры", min_width=760)
+        self.app = app
+        self.entry = entry
+        self._photo = None
+        self._cover_canvas = None
+        self._build()
+
+    def _library_game(self):
+        try:
+            return self.app._find_library_game_by_title(self.entry.get("title") or "")
+        except Exception:
+            return None
+
+    def _build(self):
+        for child in self.container.winfo_children():
+            child.destroy()
+        entry = self.entry
+        game = self._library_game()
+        installed = bool(game and (game.get("exe") or "").strip() and os.path.isfile(game.get("exe")))
+        in_library = game is not None
+        sources = entry.get("sources") or []
+
+        subtitle = [plural_sources(entry.get("source_count") or len(sources))]
+        if entry.get("file_size"):
+            subtitle.append(str(entry["file_size"]))
+        if entry.get("upload_date"):
+            subtitle.append(str(entry["upload_date"])[:10])
+        if sources:
+            subtitle.append("Источники: " + ", ".join(sources[:4]) + ("…" if len(sources) > 4 else ""))
+        self.add_header(entry.get("title") or "Без названия", "  ·  ".join(subtitle))
+
+        body = tk.Frame(self.container, bg=C.bg)
+        body.pack(fill="both", expand=True, pady=(10, 0))
+
+        left = tk.Frame(body, bg=C.bg)
+        left.pack(side="left", anchor="n", padx=(0, 20))
+        self._cover_canvas = tk.Canvas(
+            left, width=self.COVER_W, height=self.COVER_H, bg=C.bg, highlightthickness=0, bd=0,
+        )
+        self._cover_canvas.pack()
+        self._photo = None
+        self._draw_cover(None)
+
+        def apply_photo(photo):
+            if photo is None:
+                return
+            try:
+                if self._cover_canvas is not None and self._cover_canvas.winfo_exists():
+                    self._photo = photo
+                    self._draw_cover(photo)
+            except Exception:
+                pass
+
+        photo = None
+        try:
+            photo = self.app.catalog_page.request_cover(
+                entry, self.COVER_W, self.COVER_H, 14, apply_photo,
+            )
+        except Exception:
+            photo = None
+        if photo is not None:
+            self._photo = photo
+            self._draw_cover(photo)
+
+        right = tk.Frame(body, bg=C.bg)
+        right.pack(side="left", fill="both", expand=True)
+
+        if installed:
+            status_text, status_color = "✓ В библиотеке · игра готова к запуску", C.green
+        elif in_library:
+            status_text, status_color = "⏳ В библиотеке · ожидает загрузки", C.yellow
+        else:
+            status_text, status_color = (
+                "Сначала добавьте игру в библиотеку — после этого откроется скачивание и запуск", C.accent,
+            )
+        tk.Label(
+            right, text=status_text, bg=C.bg, fg=status_color, font=font(10, "bold"),
+            anchor="w", justify="left", wraplength=470,
+        ).pack(anchor="w", fill="x")
+
+        description = (entry.get("description") or "").strip()
+        if not description and game:
+            description = (game.get("description") or "").strip()
+        if not description:
+            description = "Описание не указано."
+        if len(description) > 700:
+            description = description[:697].rstrip() + "…"
+        tk.Label(
+            right, text=description, bg=C.bg, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=470,
+        ).pack(anchor="w", fill="x", pady=(12, 10))
+
+        info_lines = ["Ссылок для скачивания: {}".format(len(entry.get("uris") or []))]
+        if installed:
+            info_lines.append("Файл: {}".format(shorten_path(game.get("exe", ""), 70)))
+        elif in_library:
+            info_lines.append("Нажмите «Скачать», выберите ссылку — после загрузки игра появится в библиотеке и её можно будет запустить.")
+        else:
+            info_lines.append("Кнопка «Скачать» станет доступна после добавления игры в библиотеку.")
+        tk.Label(
+            right, text="\n".join(info_lines), bg=C.bg, fg=C.dim, font=font(8),
+            anchor="w", justify="left", wraplength=470,
+        ).pack(anchor="w", fill="x", pady=(0, 14))
+
+        buttons = tk.Frame(right, bg=C.bg)
+        buttons.pack(anchor="w", fill="x", pady=(4, 0))
+        if not in_library:
+            make_button(
+                buttons, "＋  Добавить в библиотеку", self._add_to_library,
+                kind="primary", padx=16, pady=8,
+            ).pack(side="left")
+            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
+                side="left", padx=(8, 0)
+            )
+        else:
+            if installed:
+                make_button(buttons, "▶  Играть", self._play, kind="primary", padx=18, pady=8).pack(side="left")
+                make_button(
+                    buttons, "Скачать ещё раз", self._download, kind="secondary", padx=14, pady=8,
+                ).pack(side="left", padx=(8, 0))
+            else:
+                make_button(buttons, "⬇  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
+            make_button(
+                buttons, "Показать в библиотеке", self._show_in_library,
+                kind="secondary", padx=14, pady=8,
+            ).pack(side="left", padx=(8, 0))
+            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
+                side="left", padx=(8, 0)
+            )
+
+    def _draw_cover(self, photo):
+        canvas = self._cover_canvas
+        if canvas is None:
+            return
+        try:
+            canvas.delete("all")
+            w, h = self.COVER_W, self.COVER_H
+            if photo is not None:
+                canvas.create_image(w // 2, h // 2, image=photo)
+            else:
+                canvas.create_polygon(
+                    round_rect_points(0, 0, w, h, 14), smooth=True, fill=C.card_alt, outline="",
+                )
+                canvas.create_text(
+                    w // 2, h // 2 - 6, text=initials_for_title(self.entry.get("title", "")),
+                    fill=C.accent, font=font(42, "bold"),
+                )
+            count = self.entry.get("source_count") or len(self.entry.get("sources") or [])
+            badge = "{} ист.".format(count)
+            badge_w = 46 if count < 10 else 56
+            canvas.create_polygon(
+                round_rect_points(10, 10, 10 + badge_w, 32, 11), smooth=True, fill=C.accent_soft, outline="",
+            )
+            canvas.create_text(10 + badge_w / 2.0, 21, text=badge, fill=C.accent, font=font(8, "bold"))
+        except tk.TclError:
+            pass
+
+    def _add_to_library(self):
+        try:
+            self.app.add_catalog_game_to_library(self.entry)
+        except Exception as exc:
+            messagebox.showerror("Не удалось добавить в библиотеку", str(exc), parent=self)
+            return
+        self._build()
+
+    def _download(self):
+        self.ok({"action": "download"})
+
+    def _play(self):
+        game = self._library_game()
+        if game is not None:
+            self.ok({"action": "play", "game_id": game["id"]})
+        else:
+            self._build()
+
+    def _show_in_library(self):
+        self.ok({"action": "library"})
+
+
 class SourceItemDialog(BaseDialog):
     """Диалог выбора ссылки из записи JSON-источника."""
 
@@ -1257,10 +1444,13 @@ class LibraryPage(tk.Frame):
 
         game_id = game["id"]
         running = self.app.is_game_running(game_id)
+        awaiting = not (game.get("exe") or "").strip()
         playtime = int(game.get("playtime_seconds") or 0)
         last_played = (game.get("last_played") or "").strip()
         if running:
             meta = "Игра запущена сейчас"
+        elif awaiting:
+            meta = "Ожидает загрузки — скачайте игру через «Каталог»"
         else:
             parts = []
             if playtime > 0:
@@ -1268,9 +1458,10 @@ class LibraryPage(tk.Frame):
             if last_played:
                 parts.append("Последний запуск: {}".format(last_played[:16]))
             meta = "  ·  ".join(parts) if parts else "Игра ещё не запускалась из лаунчера"
+        meta_color = C.green if running else (C.yellow if awaiting else C.dim)
         tk.Label(
-            info, text=meta, bg=C.card, fg=C.green if running else C.dim,
-            font=font(8, "bold" if running else "normal"), anchor="w",
+            info, text=meta, bg=C.card, fg=meta_color,
+            font=font(8, "bold" if (running or awaiting) else "normal"), anchor="w",
         ).pack(anchor="w", fill="x", pady=(3, 0))
 
         actions = tk.Frame(card, bg=C.card)
@@ -2652,11 +2843,21 @@ class LauncherApp:
         dlg_parent = parent or self.root
         exe = game.get("exe", "")
         if not exe or not os.path.isfile(exe):
-            messagebox.showerror(
-                "Игра не найдена",
-                "Не удалось найти файл:\n{}\n\nВозможно, игра перемещена или удалена. Измените путь в настройках игры.".format(exe),
-                parent=dlg_parent,
-            )
+            if not (exe or "").strip():
+                messagebox.showinfo(
+                    "Игра ещё не скачана",
+                    "Игра «{}» добавлена в библиотеку, но файл ещё не указан.\n\n"
+                    "Откройте «Каталог», нажмите на игру и выберите «Скачать» — после загрузки игра "
+                    "появится в библиотеке и её можно будет запустить. Или укажите путь к .exe "
+                    "в настройках игры.".format(game.get("title", "")),
+                    parent=dlg_parent,
+                )
+            else:
+                messagebox.showerror(
+                    "Игра не найдена",
+                    "Не удалось найти файл:\n{}\n\nВозможно, игра перемещена или удалена. Измените путь в настройках игры.".format(exe),
+                    parent=dlg_parent,
+                )
             return False
         workdir = game.get("workdir") or os.path.dirname(exe)
         if not os.path.isdir(workdir):
@@ -3298,8 +3499,73 @@ class LauncherApp:
         self.sources_page.refresh(force=True)
         self.set_status("Источник «{}» удалён".format(source.get("name", "")), temp=True)
 
-    def open_catalog_entry(self, entry):
-        """Открывает список ссылок для игры из страницы «Каталог»."""
+    def _find_library_game_by_title(self, title):
+        key = normalize_title(title)
+        clean_key = normalize_title(clean_game_title(title))
+        if not key and not clean_key:
+            return None
+        for game in self.store.library:
+            game_key = normalize_title(game.get("title"))
+            game_clean = normalize_title(clean_game_title(game.get("title")))
+            if key and key == game_key:
+                return game
+            if clean_key and clean_key in (game_key, game_clean):
+                return game
+        return None
+
+    def add_catalog_game_to_library(self, entry):
+        """Добавляет игру из каталога в библиотеку (пока без .exe — ожидает загрузки)."""
+        title = (entry.get("title") or "").strip()
+        if not title:
+            raise ValueError("У игры нет названия")
+        existing = self._find_library_game_by_title(title)
+        if existing is not None:
+            return existing
+        cover_source = None
+        cover_path = (entry.get("cover") or "").strip()
+        if cover_path and os.path.isfile(cover_path):
+            cover_source = cover_path
+        elif getattr(self, "catalog_page", None) is not None and getattr(self.catalog_page, "_steam", None) is not None:
+            raw = None
+            try:
+                raw = self.catalog_page._steam.peek(title)
+            except Exception:
+                raw = None
+            if raw:
+                tmp_path = None
+                try:
+                    tmp_dir = Path(self.store.data_dir) / "tmp_covers"
+                    tmp_dir.mkdir(parents=True, exist_ok=True)
+                    tmp_path = tmp_dir / (uuid.uuid4().hex + ".jpg")
+                    with open(str(tmp_path), "wb") as fh:
+                        fh.write(raw)
+                    cover_source = str(tmp_path)
+                except Exception:
+                    cover_source = None
+        description = (entry.get("description") or "").strip() or "Добавлено из каталога Sources."
+        game = self.store.add_game(
+            title=title,
+            exe="",
+            description=description,
+            source="catalog",
+            cover_source=cover_source,
+            allow_missing_exe=True,
+        )
+        if cover_source:
+            try:
+                if str(cover_source).startswith(str(Path(self.store.data_dir) / "tmp_covers")):
+                    os.remove(cover_source)
+            except Exception:
+                pass
+        try:
+            self.library_page.refresh()
+            self.catalog_page.refresh(force=True)
+        except Exception:
+            pass
+        self.set_status("Игра «{}» добавлена в библиотеку — теперь её можно скачать".format(title), temp=True)
+        return game
+
+    def _open_catalog_entry_links(self, entry):
         uris = list(entry.get("uris") or [])
         if not uris:
             return
@@ -3313,6 +3579,30 @@ class LauncherApp:
         names = entry.get("sources") or []
         source_name = ", ".join(names[:3]) + ("…" if len(names) > 3 else "")
         self._open_hydra_item("Sources: " + source_name if source_name else "Sources", item, "")
+
+    def open_catalog_entry(self, entry):
+        """Открывает карточку игры из «Каталога»: добавить в библиотеку → скачать → играть."""
+        uris = list(entry.get("uris") or [])
+        if not uris:
+            return
+        dialog = CatalogGameDialog(self.root, self, entry)
+        result = dialog.show()
+        if not result:
+            return
+        action = result.get("action")
+        if action == "play":
+            self.play_game_by_id(result.get("game_id"))
+        elif action == "download":
+            game = self._find_library_game_by_title(entry.get("title") or "")
+            if game is None:
+                try:
+                    self.add_catalog_game_to_library(entry)
+                except Exception as exc:
+                    log_error(self.store, "add_catalog_game", exc)
+                    return
+            self._open_catalog_entry_links(entry)
+        elif action == "library":
+            self.show_page("library")
 
     def open_source_item(self, source_id, index):
         source = self.store.get_source(source_id)
@@ -3560,19 +3850,29 @@ class LauncherApp:
         exe = find_game_executable(task.get("save_path", ""))
         if not exe:
             return None
+        title = task.get("name") or "Скачанная игра"
+        existing = self._find_library_game_by_title(title)
         try:
-            game = self.store.add_game(
-                title=task.get("name") or "Скачанная игра",
-                exe=exe,
-                description="Загружено через торрент.",
-                source="torrent",
-            )
+            if existing is not None:
+                # Игра уже добавлена из каталога (без .exe) — привязываем скачанный файл.
+                game = self.store.update_game(existing["id"], {"exe": exe, "workdir": ""})
+            else:
+                game = self.store.add_game(
+                    title=title,
+                    exe=exe,
+                    description="Загружено через торрент.",
+                    source="torrent",
+                )
         except Exception as exc:
             log_error(self.store, "auto_import", exc)
             return None
         self.store.update_download(task["id"], game_id=game["id"])
         self.library_page.refresh()
-        self.set_status("Игра «{}» добавлена в библиотеку".format(game["title"]), temp=True)
+        try:
+            self.catalog_page.refresh(force=True)
+        except Exception:
+            pass
+        self.set_status("Игра «{}» скачана и готова к запуску".format(game["title"]), temp=True)
         return game
 
     def import_finished_task(self, task_id):
@@ -3614,21 +3914,30 @@ class LauncherApp:
                 parent=self.root,
             )
             return
+        title = task.get("name") or "Скачанная игра"
+        existing = self._find_library_game_by_title(title)
         try:
-            game = self.store.add_game(
-                title=task.get("name") or "Скачанная игра",
-                exe=exe,
-                description="Загружено через торрент.",
-                source="torrent",
-            )
+            if existing is not None:
+                game = self.store.update_game(existing["id"], {"exe": exe, "workdir": ""})
+            else:
+                game = self.store.add_game(
+                    title=title,
+                    exe=exe,
+                    description="Загружено через торрент.",
+                    source="torrent",
+                )
         except Exception as exc:
             messagebox.showerror("Не удалось добавить игру", str(exc), parent=self.root)
             return
         self.store.update_download(task_id, game_id=game["id"])
         self.library_page.refresh()
+        try:
+            self.catalog_page.refresh(force=True)
+        except Exception:
+            pass
         self.downloads_page.refresh(force=True)
         self._update_nav_badges()
-        self.set_status("Игра «{}» добавлена в библиотеку".format(game["title"]), temp=True)
+        self.set_status("Игра «{}» скачана и готова к запуску".format(game["title"]), temp=True)
 
     def play_task_game(self, task_id):
         task = self._task_or_none(task_id)

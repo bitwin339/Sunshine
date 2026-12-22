@@ -461,6 +461,37 @@ class CatalogPage(tk.Frame):
         self._limit = self.PAGE_SIZE
         self._render()
 
+    # ------------------------------------------------------------------ обложка для карточки игры
+    def request_cover(self, entry, width, height, radius, callback):
+        """Возвращает PhotoImage из кэша/локального файла или запускает асинхронную загрузку."""
+        cover_path = (entry.get("cover") or "").strip()
+        if cover_path and os.path.isfile(cover_path):
+            photo = load_rounded_cover(cover_path, width, height, radius)
+            if photo is not None:
+                return photo
+        if cover_path.lower().startswith(("http://", "https://")):
+            photo = self._images.get(cover_path, width, height, radius, lambda _k, p: callback(p))
+            if photo is not None:
+                return photo
+            return None
+        if self._steam is not None:
+            title = entry.get("title") or ""
+            raw = self._steam.peek(title)
+            if raw:
+                photo = build_cover_from_bytes(raw, width, height, radius)
+                if photo is not None:
+                    return photo
+
+            def on_loaded(_key, loaded_raw):
+                if not loaded_raw:
+                    return
+                loaded = build_cover_from_bytes(loaded_raw, width, height, radius)
+                if loaded is not None:
+                    callback(loaded)
+
+            self._steam.get(title, on_loaded)
+        return None
+
     # ------------------------------------------------------------------ карточки
     def _build_card(self, entry):
         card = tk.Frame(self.scroll.body, bg=C.bg, width=self.CARD_W)
