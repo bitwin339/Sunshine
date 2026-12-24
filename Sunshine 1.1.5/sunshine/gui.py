@@ -22,8 +22,10 @@ from tkinter import filedialog, messagebox, ttk
 from . import APP_NAME, __version__
 from .bigpicture import BigPictureWindow, normalize_title, plural_sources
 from .catalog_page import CatalogPage
-from .cover_service import clean_game_title
+from .cover_service import clean_game_title, score_title
 from .game_info import format_size_gb, requirements_preview
+from .hydra_api import HydraApi, run_async as run_hydra_async
+from .hydra_page import HydraPage
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -899,167 +901,26 @@ class AddSourceDialog(BaseDialog):
         self.ok({"location": location, "kind": kind, "name": name})
 
 
-class CatalogGameDialog(BaseDialog):
-    """Карточка игры из «Каталога»: обложка, вес, скриншоты, требования и действия."""
+class GameDetailsSectionsMixin(object):
+    """Общие блоки карточки игры: скриншоты геймплея и системные требования."""
 
-    COVER_W = 190
-    COVER_H = 280
     SHOT_W = 134
     SHOT_H = 76
     SHOT_COUNT = 3
 
-    def __init__(self, parent, app, entry):
-        super().__init__(parent, "Карточка игры", min_width=880)
-        self.app = app
-        self.entry = entry
-        self._photo = None
-        self._cover_canvas = None
+    def _init_details_state(self):
         self._details = {}
         self._shot_photos = []
         self._preview_photo = None
         self._shots_frame = None
         self._req_frame = None
-        self._size_label = None
         self._description_label = None
         self._description_from_entry = True
-        self._build()
 
-    def _library_game(self):
-        try:
-            return self.app._find_library_game_by_title(self.entry.get("title") or "")
-        except Exception:
-            return None
-
-    def _build(self):
-        for child in self.container.winfo_children():
-            child.destroy()
-        entry = self.entry
-        game = self._library_game()
-        installed = bool(game and (game.get("exe") or "").strip() and os.path.isfile(game.get("exe")))
-        in_library = game is not None
-        sources = entry.get("sources") or []
-
-        subtitle = [plural_sources(entry.get("source_count") or len(sources))]
-        if entry.get("file_size"):
-            subtitle.append(format_size_gb(entry["file_size"]))
-        if entry.get("upload_date"):
-            subtitle.append(str(entry["upload_date"])[:10])
-        if sources:
-            subtitle.append("Источники: " + ", ".join(sources[:4]) + ("…" if len(sources) > 4 else ""))
-        self.add_header(entry.get("title") or "Без названия", "  ·  ".join(subtitle))
-
-        body = tk.Frame(self.container, bg=C.bg)
-        body.pack(fill="both", expand=True, pady=(8, 0))
-
-        left = tk.Frame(body, bg=C.bg)
-        left.pack(side="left", anchor="n", padx=(0, 20))
-        self._cover_canvas = tk.Canvas(
-            left, width=self.COVER_W, height=self.COVER_H, bg=C.bg, highlightthickness=0, bd=0,
-        )
-        self._cover_canvas.pack()
-        self._photo = None
-        self._draw_cover(None)
-
-        def apply_photo(photo):
-            if photo is None:
-                return
-            try:
-                if self._cover_canvas is not None and self._cover_canvas.winfo_exists():
-                    self._photo = photo
-                    self._draw_cover(photo)
-            except Exception:
-                pass
-
-        photo = None
-        try:
-            photo = self.app.catalog_page.request_cover(
-                entry, self.COVER_W, self.COVER_H, 18, apply_photo,
-            )
-        except Exception:
-            photo = None
-        if photo is not None:
-            self._photo = photo
-            self._draw_cover(photo)
-
-        right = tk.Frame(body, bg=C.bg)
-        right.pack(side="left", fill="both", expand=True)
-
-        if installed:
-            status_text, status_color = "✓ В библиотеке · игра готова к запуску", C.green
-        elif in_library:
-            status_text, status_color = "В библиотеке · ожидает загрузки", C.yellow
-        else:
-            status_text, status_color = (
-                "Сначала добавьте игру в библиотеку — после этого откроется скачивание и запуск", C.accent,
-            )
-        tk.Label(
-            right, text=status_text, bg=C.bg, fg=status_color, font=font(10, "bold"),
-            anchor="w", justify="left", wraplength=600,
-        ).pack(anchor="w", fill="x")
-
-        self._size_label = tk.Label(
-            right, text="", bg=C.bg, fg=C.yellow, font=font(9, "bold"),
-            anchor="w", justify="left", wraplength=520,
-        )
-        self._size_label.pack(anchor="w", fill="x", pady=(5, 0))
-
-        description = (entry.get("description") or "").strip()
-        if not description and game:
-            description = (game.get("description") or "").strip()
-        self._description_from_entry = bool(description)
-        if not description:
-            description = "Описание не указано."
-        if len(description) > 420:
-            description = description[:417].rstrip() + "…"
-        self._description_label = tk.Label(
-            right, text=description, bg=C.bg, fg=C.muted, font=font(9),
-            anchor="w", justify="left", wraplength=520,
-        )
-        self._description_label.pack(anchor="w", fill="x", pady=(10, 8))
-
-        info_lines = ["Ссылок для скачивания: {}".format(len(entry.get("uris") or []))]
-        if installed:
-            info_lines.append("Файл: {}".format(shorten_path(game.get("exe", ""), 70)))
-        elif in_library:
-            info_lines.append("Нажмите «Скачать», выберите ссылку — после загрузки игра появится в библиотеке и её можно будет запустить.")
-        else:
-            info_lines.append("Кнопка «Скачать» станет доступна после добавления игры в библиотеку.")
-        tk.Label(
-            right, text="\n".join(info_lines), bg=C.bg, fg=C.dim, font=font(8),
-            anchor="w", justify="left", wraplength=520,
-        ).pack(anchor="w", fill="x", pady=(0, 10))
-
-        buttons = tk.Frame(right, bg=C.bg)
-        buttons.pack(anchor="w", fill="x", pady=(4, 0))
-        if not in_library:
-            make_button(
-                buttons, "＋  Добавить в библиотеку", self._add_to_library,
-                kind="primary", padx=16, pady=8,
-            ).pack(side="left")
-            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
-                side="left", padx=(8, 0)
-            )
-        else:
-            if installed:
-                make_button(buttons, "▶  Играть", self._play, kind="primary", padx=18, pady=8).pack(side="left")
-                make_button(
-                    buttons, "Скачать ещё раз", self._download, kind="secondary", padx=14, pady=8,
-                ).pack(side="left", padx=(8, 0))
-            else:
-                make_button(buttons, "↓  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
-            make_button(
-                buttons, "Показать в библиотеке", self._show_in_library,
-                kind="secondary", padx=14, pady=8,
-            ).pack(side="left", padx=(8, 0))
-            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
-                side="left", padx=(8, 0)
-            )
-
-        # Подробности: скриншоты геймплея и системные требования.
-        tk.Frame(self.container, bg=C.border, height=1).pack(fill="x", pady=(10, 6))
-        details_box = tk.Frame(self.container, bg=C.bg)
+    def _build_details_section(self, parent, top_pad=(10, 6)):
+        tk.Frame(parent, bg=C.border, height=1).pack(fill="x", pady=top_pad)
+        details_box = tk.Frame(parent, bg=C.bg)
         details_box.pack(fill="x")
-
         shots_col = tk.Frame(details_box, bg=C.bg)
         shots_col.pack(side="left", anchor="n", padx=(0, 18))
         tk.Label(
@@ -1068,7 +929,6 @@ class CatalogGameDialog(BaseDialog):
         shots_width = self.SHOT_W * self.SHOT_COUNT + 8 * (self.SHOT_COUNT - 1)
         self._shots_frame = tk.Frame(shots_col, bg=C.bg, width=shots_width)
         self._shots_frame.pack(anchor="w")
-
         req_col = tk.Frame(details_box, bg=C.bg)
         req_col.pack(side="left", fill="both", expand=True)
         tk.Label(
@@ -1076,29 +936,6 @@ class CatalogGameDialog(BaseDialog):
         ).pack(anchor="w", fill="x", pady=(0, 4))
         self._req_frame = tk.Frame(req_col, bg=C.bg)
         self._req_frame.pack(fill="x", anchor="w")
-
-        self._details = {}
-        self._shot_photos = []
-        self._render_size()
-        self._render_screenshots()
-        self._render_requirements()
-
-        def apply_details(details):
-            try:
-                if not self.winfo_exists():
-                    return
-            except Exception:
-                return
-            self._details = details or {}
-            self._apply_details_ui()
-
-        try:
-            details = self.app.catalog_page.request_details(entry, apply_details)
-        except Exception:
-            details = None
-        if details is not None:
-            self._details = details
-            self._apply_details_ui()
 
     def _fit_content(self):
         try:
@@ -1112,7 +949,8 @@ class CatalogGameDialog(BaseDialog):
             pass
 
     def _apply_details_ui(self):
-        self._render_size()
+        if hasattr(self, "_render_size"):
+            self._render_size()
         self._render_screenshots()
         self._render_requirements()
         if not self._description_from_entry and self._description_label is not None:
@@ -1127,28 +965,6 @@ class CatalogGameDialog(BaseDialog):
                 pass
         try:
             self.after_idle(self._fit_content)
-        except Exception:
-            pass
-
-    def _render_size(self):
-        label = self._size_label
-        if label is None:
-            return
-        try:
-            if not label.winfo_exists():
-                return
-        except Exception:
-            return
-        entry_size = format_size_gb(self.entry.get("file_size") or "")
-        steam_size = (self._details or {}).get("storage") or ""
-        if entry_size:
-            text = "Вес игры: {}".format(entry_size)
-        elif steam_size:
-            text = "Вес игры: ~{} (по данным Steam)".format(steam_size)
-        else:
-            text = "Вес игры: не указан"
-        try:
-            label.configure(text=text, fg=C.yellow if (entry_size or steam_size) else C.dim)
         except Exception:
             pass
 
@@ -1237,7 +1053,7 @@ class CatalogGameDialog(BaseDialog):
             top = tk.Toplevel(self)
         except Exception:
             return
-        top.title("Скриншот · {}".format(self.entry.get("title") or "Игра"))
+        top.title("Скриншот · {}".format((self.entry or {}).get("title") or "Игра"))
         top.configure(bg=C.bg)
         top.transient(self)
         top.resizable(False, False)
@@ -1312,6 +1128,284 @@ class CatalogGameDialog(BaseDialog):
                 anchor="w", justify="left", wraplength=380,
             ).pack(anchor="w", fill="x", pady=(1, 0))
 
+
+def _format_hydra_count(value):
+    try:
+        return "{:,}".format(int(value)).replace(",", " ")
+    except Exception:
+        return str(value or 0)
+
+
+class CatalogGameDialog(GameDetailsSectionsMixin, BaseDialog):
+    """Карточка игры из «Каталога»: обложка, вес, скриншоты, требования и действия."""
+
+    COVER_W = 190
+    COVER_H = 280
+
+    def __init__(self, parent, app, entry):
+        super().__init__(parent, "Карточка игры", min_width=880)
+        self.app = app
+        self.entry = entry
+        self._photo = None
+        self._cover_canvas = None
+        self._size_label = None
+        self._hydra_row = None
+        self._hydra_label = None
+        self._hydra_button = None
+        self._hydra_req = 0
+        self._init_details_state()
+        self._build()
+
+    def _library_game(self):
+        try:
+            return self.app._find_library_game_by_title(self.entry.get("title") or "")
+        except Exception:
+            return None
+
+    def _build(self):
+        for child in self.container.winfo_children():
+            child.destroy()
+        entry = self.entry
+        self._hydra_req = getattr(self, "_hydra_req", 0) + 1
+        game = self._library_game()
+        installed = bool(game and (game.get("exe") or "").strip() and os.path.isfile(game.get("exe")))
+        in_library = game is not None
+        sources = entry.get("sources") or []
+
+        subtitle = [plural_sources(entry.get("source_count") or len(sources))]
+        if entry.get("file_size"):
+            subtitle.append(format_size_gb(entry["file_size"]))
+        if entry.get("upload_date"):
+            subtitle.append(str(entry["upload_date"])[:10])
+        if sources:
+            subtitle.append("Источники: " + ", ".join(sources[:4]) + ("…" if len(sources) > 4 else ""))
+        self.add_header(entry.get("title") or "Без названия", "  ·  ".join(subtitle))
+
+        body = tk.Frame(self.container, bg=C.bg)
+        body.pack(fill="both", expand=True, pady=(8, 0))
+
+        left = tk.Frame(body, bg=C.bg)
+        left.pack(side="left", anchor="n", padx=(0, 20))
+        self._cover_canvas = tk.Canvas(
+            left, width=self.COVER_W, height=self.COVER_H, bg=C.bg, highlightthickness=0, bd=0,
+        )
+        self._cover_canvas.pack()
+        self._photo = None
+        self._draw_cover(None)
+
+        def apply_photo(photo):
+            if photo is None:
+                return
+            try:
+                if self._cover_canvas is not None and self._cover_canvas.winfo_exists():
+                    self._photo = photo
+                    self._draw_cover(photo)
+            except Exception:
+                pass
+
+        photo = None
+        try:
+            photo = self.app.catalog_page.request_cover(
+                entry, self.COVER_W, self.COVER_H, 18, apply_photo,
+            )
+        except Exception:
+            photo = None
+        if photo is not None:
+            self._photo = photo
+            self._draw_cover(photo)
+
+        right = tk.Frame(body, bg=C.bg)
+        right.pack(side="left", fill="both", expand=True)
+
+        if installed:
+            status_text, status_color = "✓ В библиотеке · игра готова к запуску", C.green
+        elif in_library:
+            status_text, status_color = "В библиотеке · ожидает загрузки", C.yellow
+        else:
+            status_text, status_color = (
+                "Сначала добавьте игру в библиотеку — после этого откроется скачивание и запуск", C.accent,
+            )
+        tk.Label(
+            right, text=status_text, bg=C.bg, fg=status_color, font=font(10, "bold"),
+            anchor="w", justify="left", wraplength=600,
+        ).pack(anchor="w", fill="x")
+
+        self._size_label = tk.Label(
+            right, text="", bg=C.bg, fg=C.yellow, font=font(9, "bold"),
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._size_label.pack(anchor="w", fill="x", pady=(5, 0))
+
+        # Строка официального каталога Hydra (подгружается в фоне).
+        self._hydra_row = tk.Frame(right, bg=C.bg)
+        self._hydra_row.pack(anchor="w", fill="x", pady=(4, 0))
+        self._hydra_label = tk.Label(
+            self._hydra_row, text="Поиск в официальном каталоге Hydra…", bg=C.bg, fg=C.dim,
+            font=font(8), anchor="w", justify="left", wraplength=520,
+        )
+        self._hydra_label.pack(side="left")
+        self._hydra_button = None
+
+        description = (entry.get("description") or "").strip()
+        if not description and game:
+            description = (game.get("description") or "").strip()
+        self._description_from_entry = bool(description)
+        if not description:
+            description = "Описание не указано."
+        if len(description) > 420:
+            description = description[:417].rstrip() + "…"
+        self._description_label = tk.Label(
+            right, text=description, bg=C.bg, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._description_label.pack(anchor="w", fill="x", pady=(10, 8))
+
+        info_lines = ["Ссылок для скачивания: {}".format(len(entry.get("uris") or []))]
+        if installed:
+            info_lines.append("Файл: {}".format(shorten_path(game.get("exe", ""), 70)))
+        elif in_library:
+            info_lines.append("Нажмите «Скачать», выберите ссылку — после загрузки игра появится в библиотеке и её можно будет запустить.")
+        else:
+            info_lines.append("Кнопка «Скачать» станет доступна после добавления игры в библиотеку.")
+        tk.Label(
+            right, text="\n".join(info_lines), bg=C.bg, fg=C.dim, font=font(8),
+            anchor="w", justify="left", wraplength=520,
+        ).pack(anchor="w", fill="x", pady=(0, 10))
+
+        buttons = tk.Frame(right, bg=C.bg)
+        buttons.pack(anchor="w", fill="x", pady=(4, 0))
+        if not in_library:
+            make_button(
+                buttons, "＋  Добавить в библиотеку", self._add_to_library,
+                kind="primary", padx=16, pady=8,
+            ).pack(side="left")
+            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
+                side="left", padx=(8, 0)
+            )
+        else:
+            if installed:
+                make_button(buttons, "▶  Играть", self._play, kind="primary", padx=18, pady=8).pack(side="left")
+                make_button(
+                    buttons, "Скачать ещё раз", self._download, kind="secondary", padx=14, pady=8,
+                ).pack(side="left", padx=(8, 0))
+            else:
+                make_button(buttons, "↓  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
+            make_button(
+                buttons, "Показать в библиотеке", self._show_in_library,
+                kind="secondary", padx=14, pady=8,
+            ).pack(side="left", padx=(8, 0))
+            make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
+                side="left", padx=(8, 0)
+            )
+
+        # Подробности: скриншоты геймплея и системные требования.
+        self._build_details_section(self.container)
+
+        self._details = {}
+        self._shot_photos = []
+        self._render_size()
+        self._render_screenshots()
+        self._render_requirements()
+
+        def apply_details(details):
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._details = details or {}
+            self._apply_details_ui()
+
+        try:
+            details = self.app.catalog_page.request_details(entry, apply_details)
+        except Exception:
+            details = None
+        if details is not None:
+            self._details = details
+            self._apply_details_ui()
+        self._load_hydra_summary()
+
+    def _load_hydra_summary(self):
+        api = getattr(self.app, "hydra_api", None)
+        if api is None:
+            try:
+                self._hydra_row.pack_forget()
+            except Exception:
+                pass
+            return
+        self._hydra_req += 1
+        req = self._hydra_req
+        title = self.entry.get("title") or ""
+
+        def done(result, error):
+            self._on_hydra_summary(result, error, req)
+
+        try:
+            run_hydra_async(self, lambda: api.find_game(title), done)
+        except Exception:
+            pass
+
+    def _on_hydra_summary(self, result, error, req):
+        if req != getattr(self, "_hydra_req", 0):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        label = self._hydra_label
+        if label is None or not label.winfo_exists():
+            return
+        if error or not result:
+            label.configure(text="В официальном каталоге Hydra не найдено", fg=C.dim)
+            return
+        stats = result.get("stats") or {}
+        parts = []
+        if stats.get("average_score"):
+            parts.append("★ {:.1f}".format(float(stats["average_score"])))
+        if stats.get("download_count"):
+            parts.append("{} загрузок".format(_format_hydra_count(stats["download_count"])))
+        genres = result.get("genres") or []
+        if genres:
+            parts.append(", ".join(genres[:2]))
+        if result.get("release_year"):
+            parts.append(str(result["release_year"]))
+        text = "В каталоге Hydra" + ("  ·  " + "  ·  ".join(parts) if parts else "")
+        label.configure(text=text, fg=C.accent)
+        url = result.get("hydra_url") or ""
+        if url and self._hydra_button is None:
+            try:
+                self._hydra_button = make_button(
+                    self._hydra_row, "Открыть", lambda u=url: webbrowser.open(u),
+                    kind="secondary", size=8, padx=8, pady=3,
+                )
+                self._hydra_button.pack(side="left", padx=(8, 0))
+                self.after_idle(self._fit_content)
+            except Exception:
+                pass
+
+    def _render_size(self):
+        label = self._size_label
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+        entry_size = format_size_gb(self.entry.get("file_size") or "")
+        steam_size = (self._details or {}).get("storage") or ""
+        if entry_size:
+            text = "Вес игры: {}".format(entry_size)
+        elif steam_size:
+            text = "Вес игры: ~{} (по данным Steam)".format(steam_size)
+        else:
+            text = "Вес игры: не указан"
+        try:
+            label.configure(text=text, fg=C.yellow if (entry_size or steam_size) else C.dim)
+        except Exception:
+            pass
+
     def _draw_cover(self, photo):
         canvas = self._cover_canvas
         if canvas is None:
@@ -1379,6 +1473,392 @@ class CatalogGameDialog(BaseDialog):
 
     def _show_in_library(self):
         self.ok({"action": "library"})
+
+
+class HydraGameDialog(GameDetailsSectionsMixin, BaseDialog):
+    """Карточка игры официального каталога Hydra: арты, рейтинг, Sources и Steam-детали."""
+
+    COVER_W = 190
+    COVER_H = 280
+
+    def __init__(self, parent, app, game):
+        title = (game or {}).get("title") or "Игра"
+        super().__init__(parent, title, min_width=880)
+        self.app = app
+        self.game = dict(game or {})
+        self.entry = {
+            "title": self.game.get("title") or "",
+            "description": "",
+            "file_size": "",
+            "uris": [],
+            "sources": [],
+        }
+        self._matched_entry = None
+        self._library_game = None
+        self._cover_canvas = None
+        self._photo = None
+        self._hydra_details = None
+        self._hydra_stats = None
+        self._size_label = None
+        self._status_label = None
+        self._meta_label = None
+        self._hydra_req = 0
+        self._init_details_state()
+        self._build()
+
+    def _build(self):
+        for child in self.container.winfo_children():
+            child.destroy()
+        self._hydra_req = getattr(self, "_hydra_req", 0) + 1
+        game = self.game
+        title = game.get("title") or "Без названия"
+        try:
+            self._matched_entry = self.app.find_catalog_entry_by_title(title)
+        except Exception:
+            self._matched_entry = None
+        try:
+            self._library_game = self.app._find_library_game_by_title(title)
+        except Exception:
+            self._library_game = None
+        if self._matched_entry:
+            if not self.entry.get("file_size"):
+                self.entry["file_size"] = self._matched_entry.get("file_size") or ""
+            if not self.entry.get("description"):
+                self.entry["description"] = self._matched_entry.get("description") or ""
+            self.entry["sources"] = list(self._matched_entry.get("sources") or [])
+            self.entry["uris"] = list(self._matched_entry.get("uris") or [])
+        shop = (game.get("shop") or "steam").strip() or "steam"
+        subtitle_parts = ["Официальный каталог Hydra", shop.capitalize()]
+        if game.get("release_year"):
+            subtitle_parts.append(str(game["release_year"]))
+        if self._matched_entry:
+            subtitle_parts.append("есть в Sources")
+        self.add_header(title, "  ·  ".join(subtitle_parts))
+
+        body = tk.Frame(self.container, bg=C.bg)
+        body.pack(fill="both", expand=True, pady=(8, 0))
+
+        left = tk.Frame(body, bg=C.bg)
+        left.pack(side="left", anchor="n", padx=(0, 20))
+        self._cover_canvas = tk.Canvas(
+            left, width=self.COVER_W, height=self.COVER_H, bg=C.bg, highlightthickness=0, bd=0,
+        )
+        self._cover_canvas.pack()
+        self._draw_cover(self._photo)
+        if self._hydra_details:
+            cover_url = self._hydra_details.get("cover_image") or self._hydra_details.get("library_image") or ""
+        else:
+            cover_url = game.get("image") or ""
+        if cover_url:
+            self._load_cover(cover_url)
+
+        right = tk.Frame(body, bg=C.bg)
+        right.pack(side="left", fill="both", expand=True)
+        self._status_label = tk.Label(
+            right, text="", bg=C.bg, fg=C.accent, font=font(10, "bold"),
+            anchor="w", justify="left", wraplength=600,
+        )
+        self._status_label.pack(anchor="w", fill="x")
+        self._size_label = tk.Label(
+            right, text="", bg=C.bg, fg=C.yellow, font=font(9, "bold"),
+            anchor="w", justify="left", wraplength=600,
+        )
+        self._size_label.pack(anchor="w", fill="x", pady=(5, 0))
+
+        description = (self.entry.get("description") or "").strip()
+        if not description and self._library_game:
+            description = (self._library_game.get("description") or "").strip()
+        self._description_from_entry = bool(description)
+        if not description:
+            description = "Описание не указано."
+        if len(description) > 420:
+            description = description[:417].rstrip() + "…"
+        self._description_label = tk.Label(
+            right, text=description, bg=C.bg, fg=C.muted, font=font(9),
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._description_label.pack(anchor="w", fill="x", pady=(10, 8))
+
+        self._meta_label = tk.Label(
+            right, text="", bg=C.bg, fg=C.dim, font=font(8),
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._meta_label.pack(anchor="w", fill="x", pady=(0, 8))
+
+        buttons = tk.Frame(right, bg=C.bg)
+        buttons.pack(anchor="w", fill="x", pady=(4, 0))
+        self._build_buttons(buttons)
+
+        self._build_details_section(self.container)
+        self._details = {}
+        self._shot_photos = []
+        self._render_size()
+        self._render_screenshots()
+        self._render_requirements()
+        self._update_status()
+        self._render_meta()
+
+        def apply_details(details):
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._details = details or {}
+            self._apply_details_ui()
+
+        try:
+            details = self.app.catalog_page.request_details(self.entry, apply_details)
+        except Exception:
+            details = None
+        if details is not None:
+            self._details = details
+            self._apply_details_ui()
+
+        api = getattr(self.app, "hydra_api", None)
+        object_id = game.get("object_id") or ""
+        if api is not None and object_id:
+            self._hydra_req += 1
+            req = self._hydra_req
+
+            def done(result, error):
+                self._on_hydra_loaded(result, error, req)
+
+            try:
+                run_hydra_async(self, lambda: api.game_summary(shop, object_id), done)
+            except Exception:
+                pass
+
+    def _build_buttons(self, buttons):
+        matched = self._matched_entry
+        lib = self._library_game
+        installed = bool(lib and (lib.get("exe") or "").strip() and os.path.isfile(lib.get("exe")))
+        if matched is None:
+            make_button(
+                buttons, "Искать в «Каталоге»", self._search_catalog, kind="primary", padx=16, pady=8,
+            ).pack(side="left")
+        elif lib is None:
+            make_button(
+                buttons, "＋  Добавить в библиотеку", self._add_to_library, kind="primary", padx=16, pady=8,
+            ).pack(side="left")
+        elif installed:
+            make_button(buttons, "▶  Играть", self._play, kind="primary", padx=18, pady=8).pack(side="left")
+            make_button(
+                buttons, "Скачать ещё раз", self._download, kind="secondary", padx=14, pady=8,
+            ).pack(side="left", padx=(8, 0))
+        else:
+            make_button(buttons, "↓  Скачать", self._download, kind="primary", padx=18, pady=8).pack(side="left")
+        make_button(
+            buttons, "Открыть в Hydra", self._open_hydra, kind="secondary", padx=14, pady=8,
+        ).pack(side="left", padx=(8, 0))
+        make_button(buttons, "Закрыть", self.cancel, kind="secondary", padx=14, pady=8).pack(
+            side="left", padx=(8, 0)
+        )
+
+    def _load_cover(self, url):
+        url = (url or "").strip()
+        if not url:
+            return
+
+        def on_loaded(loaded):
+            if loaded is None:
+                return
+            try:
+                if self._cover_canvas is not None and self._cover_canvas.winfo_exists():
+                    self._photo = loaded
+                    self._draw_cover(loaded)
+            except Exception:
+                pass
+
+        try:
+            photo = self.app.catalog_page.request_image(url, self.COVER_W, self.COVER_H, 18, on_loaded)
+        except Exception:
+            photo = None
+        if photo is not None:
+            self._photo = photo
+            self._draw_cover(photo)
+
+    def _draw_cover(self, photo):
+        canvas = self._cover_canvas
+        if canvas is None:
+            return
+        try:
+            if not canvas.winfo_exists():
+                return
+            canvas.delete("all")
+            w, h = self.COVER_W, self.COVER_H
+            if photo is not None:
+                canvas.create_image(w // 2, h // 2, image=photo)
+            else:
+                canvas.create_polygon(
+                    round_rect_points(0, 0, w, h, 18), smooth=True, fill=C.card_alt, outline="",
+                )
+                canvas.create_text(
+                    w // 2, h // 2 - 6, text=initials_for_title(self.game.get("title", "")),
+                    fill=C.accent, font=font(42, "bold"),
+                )
+            shop = ((self.game.get("shop") or "steam") or "steam").upper()
+            try:
+                badge_w = tkfont.Font(font=font(8, "bold")).measure(shop) + 18
+            except Exception:
+                badge_w = 54
+            canvas.create_polygon(
+                round_rect_points(10, 10, 10 + badge_w, 32, 11), smooth=True, fill=C.accent_soft, outline="",
+            )
+            canvas.create_text(10 + badge_w / 2.0, 21, text=shop, fill=C.accent, font=font(8, "bold"))
+        except tk.TclError:
+            pass
+
+    def _on_hydra_loaded(self, result, error, req):
+        if req != getattr(self, "_hydra_req", 0):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        if error or not isinstance(result, dict):
+            if self._status_label is not None and self._status_label.winfo_exists():
+                self._status_label.configure(text="Официальный каталог Hydra · данные недоступны", fg=C.dim)
+            return
+        details = result.get("details") or {}
+        stats = result.get("stats") or {}
+        self._hydra_details = details
+        self._hydra_stats = stats
+        if details.get("title") and not self.game.get("title"):
+            self.game["title"] = details["title"]
+        self._update_status()
+        self._render_meta()
+        self._render_size()
+        cover_url = details.get("cover_image") or details.get("library_image") or ""
+        if cover_url:
+            self._load_cover(cover_url)
+        try:
+            self.after_idle(self._fit_content)
+        except Exception:
+            pass
+
+    def _update_status(self):
+        label = self._status_label
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+        stats = self._hydra_stats or {}
+        details = self._hydra_details or {}
+        parts = []
+        if stats.get("average_score"):
+            score = "★ {:.1f}".format(float(stats["average_score"]))
+            if stats.get("review_count"):
+                score += " ({})".format(_format_hydra_count(stats["review_count"]))
+            parts.append(score)
+        if stats.get("download_count"):
+            parts.append("{} загрузок".format(_format_hydra_count(stats["download_count"])))
+        if stats.get("player_count"):
+            parts.append("{} сейчас в игре".format(_format_hydra_count(stats["player_count"])))
+        if not parts and details.get("install_count"):
+            parts.append("{} установок".format(_format_hydra_count(details["install_count"])))
+        try:
+            if parts:
+                label.configure(text="Официальный каталог Hydra  ·  " + "  ·  ".join(parts), fg=C.green)
+            elif details or stats:
+                label.configure(text="Официальный каталог Hydra  ·  данные получены", fg=C.accent)
+            else:
+                label.configure(text="Официальный каталог Hydra  ·  загрузка данных…", fg=C.accent)
+        except Exception:
+            pass
+
+    def _render_meta(self):
+        label = self._meta_label
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+        details = self._hydra_details or {}
+        lines = []
+        developer = details.get("developer") or ""
+        publisher = details.get("publisher") or ""
+        if developer:
+            lines.append("Разработчик: {}".format(developer))
+        if publisher and publisher != developer:
+            lines.append("Издатель: {}".format(publisher))
+        genres = details.get("genres") or self.game.get("genres") or []
+        if genres:
+            lines.append("Жанры: {}".format(", ".join(genres[:4])))
+        year = details.get("release_year") or self.game.get("release_year")
+        if year:
+            lines.append("Год выпуска: {}".format(year))
+        if self._matched_entry:
+            names = self._matched_entry.get("sources") or []
+            if names:
+                lines.append("Есть в Sources: {}".format(", ".join(names[:3]) + ("…" if len(names) > 3 else "")))
+        try:
+            label.configure(text="  ·  ".join(lines[:3]) + (("\n" + "  ·  ".join(lines[3:])) if len(lines) > 3 else ""))
+        except Exception:
+            pass
+
+    def _render_size(self):
+        label = self._size_label
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+        entry_size = format_size_gb(self.entry.get("file_size") or "")
+        steam_size = (self._details or {}).get("storage") or ""
+        if entry_size:
+            text = "Вес игры: {}".format(entry_size)
+        elif steam_size:
+            text = "Вес игры: ~{} (по данным Steam)".format(steam_size)
+        else:
+            text = "Вес игры: не указан"
+        try:
+            label.configure(text=text, fg=C.yellow if (entry_size or steam_size) else C.dim)
+        except Exception:
+            pass
+
+    def _open_hydra(self):
+        url = self.game.get("hydra_url") or "https://hydralauncher.gg"
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    def _search_catalog(self):
+        self.ok({"action": "search_catalog", "title": self.game.get("title") or ""})
+
+    def _add_to_library(self):
+        if not self._matched_entry:
+            return
+        try:
+            self.app.add_catalog_game_to_library(self._matched_entry)
+        except Exception as exc:
+            messagebox.showerror("Не удалось добавить в библиотеку", str(exc), parent=self)
+            return
+        self._build()
+        try:
+            self.after_idle(self._fit_content)
+        except Exception:
+            pass
+
+    def _download(self):
+        if self._matched_entry:
+            self.ok({"action": "download", "entry": self._matched_entry})
+
+    def _play(self):
+        game = self._library_game
+        if game is not None:
+            self.ok({"action": "play", "game_id": game["id"]})
+        else:
+            self._build()
 
 
 class SourceItemDialog(BaseDialog):
@@ -2924,6 +3404,10 @@ class LauncherApp:
         self._hydra_loading = set()
         self._hydra_queue = queue.Queue()
         self._big_picture = None
+        try:
+            self.hydra_api = HydraApi(self.store.data_dir)
+        except Exception:
+            self.hydra_api = None
 
         init_styles(self.root)
         self._build_window()
@@ -2995,6 +3479,7 @@ class LauncherApp:
         nav_items = [
             ("library", "Библиотека"),
             ("catalog", "Каталог"),
+            ("hydra", "Hydra"),
             ("downloads", "Загрузки"),
             ("sources", "Sources"),
             ("settings", "Настройки"),
@@ -3090,12 +3575,14 @@ class LauncherApp:
 
         self.library_page = LibraryPage(self.page_container, self)
         self.catalog_page = CatalogPage(self.page_container, self)
+        self.hydra_page = HydraPage(self.page_container, self)
         self.downloads_page = DownloadsPage(self.page_container, self)
         self.sources_page = SourcesPage(self.page_container, self)
         self.settings_page = SettingsPage(self.page_container, self)
         self._pages = {
             "library": self.library_page,
             "catalog": self.catalog_page,
+            "hydra": self.hydra_page,
             "downloads": self.downloads_page,
             "sources": self.sources_page,
             "settings": self.settings_page,
@@ -3529,6 +4016,21 @@ class LauncherApp:
         if text[0] in "{[":
             self._add_pasted_link_data(text)
             return
+        lowered = text.lower()
+        if lowered.startswith(("hydralauncher://run", "hydra://run", "sunshine://run")):
+            parsed = urllib.parse.urlparse(text)
+            params = urllib.parse.parse_qs(parsed.query)
+            shop = (params.get("shop") or ["steam"])[0]
+            object_id = (params.get("objectId") or params.get("object_id") or params.get("id") or [""])[0]
+            if object_id and self.open_hydra_game_by_shop(shop, object_id):
+                self._set_quick_text("")
+                return
+            messagebox.showinfo(
+                "Ссылка Hydra Launcher",
+                "В ссылке hydralauncher://run не указан objectId игры.",
+                parent=self.root,
+            )
+            return
         link, kind = self._extract_link(text)
         if not link:
             if text.lower().startswith(("hydralauncher://", "hydra://", "sunshine://")):
@@ -3537,6 +4039,7 @@ class LauncherApp:
                     "В этой ссылке Hydra нет ссылки на игру или торрент.\n\n"
                     "Лаунчер понимает ссылки вида:\n"
                     "hydralauncher://install-source?urls=<ссылка> — покажет игры из ссылки;\n"
+                    "hydralauncher://run?shop=steam&objectId=<id> — откроет игру из каталога Hydra;\n"
                     "hydralauncher://…?url=<ссылка> / ?magnet=<magnet>;\n"
                     "а также обычные magnet и .torrent-ссылки.",
                     parent=self.root,
@@ -4191,6 +4694,109 @@ class LauncherApp:
             self._open_catalog_entry_links(entry)
         elif action == "library":
             self.show_page("library")
+
+    def find_catalog_entry_by_title(self, title):
+        """Ищет запись в «Каталоге» (Sources) по названию игры."""
+        key = normalize_title(title)
+        clean_key = normalize_title(clean_game_title(title))
+        if not key and not clean_key:
+            return None
+        try:
+            self.catalog_page.refresh(force=True)
+        except Exception:
+            pass
+        try:
+            entries = list(self.catalog_page._entries or [])
+        except Exception:
+            entries = []
+        best = None
+        best_score = 0.0
+        for entry in entries:
+            if not (entry.get("uris") or []):
+                continue
+            name = entry.get("title") or ""
+            entry_key = normalize_title(name)
+            entry_clean = normalize_title(clean_game_title(name))
+            if (key and key == entry_key) or (clean_key and clean_key in (entry_key, entry_clean)):
+                return entry
+            score = score_title(title, name)
+            if score >= 0.8 and score > best_score:
+                best = entry
+                best_score = score
+        return best
+
+    def open_hydra_game(self, game):
+        """Открывает карточку игры официального каталога Hydra."""
+        if not game:
+            return
+        dialog = HydraGameDialog(self.root, self, game)
+        result = dialog.show()
+        if not result:
+            return
+        action = result.get("action")
+        if action == "play":
+            self.play_game_by_id(result.get("game_id"))
+        elif action == "download":
+            entry = result.get("entry")
+            if not entry:
+                return
+            game_rec = self._find_library_game_by_title(entry.get("title") or "")
+            if game_rec is None:
+                try:
+                    self.add_catalog_game_to_library(entry)
+                except Exception as exc:
+                    log_error(self.store, "add_catalog_game", exc)
+                    return
+            self._open_catalog_entry_links(entry)
+        elif action == "search_catalog":
+            self.show_page("catalog")
+            try:
+                self.catalog_page.query.set(result.get("title") or "")
+            except Exception:
+                pass
+
+    def open_hydra_game_by_shop(self, shop, object_id):
+        """Открывает игру официального каталога Hydra по shop + objectId (hydralauncher://run)."""
+        shop = (shop or "steam").strip() or "steam"
+        object_id = (object_id or "").strip()
+        if not object_id:
+            return False
+        api = getattr(self, "hydra_api", None)
+        if api is None:
+            return False
+        self.set_status("Загружаю игру из официального каталога Hydra…", temp=True)
+
+        def work():
+            details = api.game_details(shop, object_id)
+            try:
+                stats = api.game_stats(shop, object_id)
+            except Exception:
+                stats = {}
+            return {"details": details, "stats": stats}
+
+        def done(result, error):
+            if error or not isinstance(result, dict):
+                self.set_status("Не удалось получить игру из Hydra: {}".format(error or "нет данных"), temp=True)
+                return
+            details = result.get("details") or {}
+            game = {
+                "shop": details.get("shop") or shop,
+                "object_id": details.get("object_id") or object_id,
+                "title": details.get("title") or "",
+                "genres": details.get("genres") or [],
+                "release_year": details.get("release_year"),
+                "image": details.get("library_image") or details.get("cover_image") or "",
+                "hydra_id": "",
+                "hydra_url": "https://hydralauncher.gg",
+            }
+            self.set_status("Готово", temp=True)
+            self.open_hydra_game(game)
+
+        try:
+            run_hydra_async(self.root, work, done)
+        except Exception:
+            return False
+        return True
 
     def open_source_item(self, source_id, index):
         source = self.store.get_source(source_id)
