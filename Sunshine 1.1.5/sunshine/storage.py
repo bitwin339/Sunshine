@@ -42,6 +42,7 @@ def default_settings():
         "download_dir": str(Path.home() / "Downloads" / "SunshineGames"),
         "auto_add_downloads": True,
         "external_fallback": True,
+        "custom_css_enabled": True,
         "geometry": "1120x680",
     }
 
@@ -152,6 +153,32 @@ class LauncherStore:
         if updates:
             self.settings.update(updates)
         _write_json(self._settings_path, self.settings)
+
+    def custom_css_path(self):
+        """Путь к файлу пользовательского CSS (тема в стиле Hydra)."""
+        return self.data_dir / "custom.css"
+
+    def load_custom_css(self):
+        """Читает пользовательский CSS из папки данных (или пустую строку)."""
+        try:
+            path = self.custom_css_path()
+            if path.is_file():
+                return path.read_text(encoding="utf-8")
+        except Exception:
+            pass
+        return ""
+
+    def save_custom_css(self, code, enabled=True):
+        """Сохраняет пользовательский CSS и флаг его включения."""
+        text = code or ""
+        try:
+            path = self.custom_css_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        except Exception:
+            pass
+        self.save_settings({"custom_css_enabled": bool(enabled)})
+        return text
 
     def save_library(self):
         _write_json(self._library_path, self.library)

@@ -26,6 +26,7 @@ from .cover_service import clean_game_title, score_title
 from .game_info import format_size_gb, requirements_preview
 from .hydra_api import HydraApi, run_async as run_hydra_async
 from .hydra_page import HydraPage
+from .theme_css import EXAMPLE_CSS, apply_custom_css_file
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -2196,7 +2197,7 @@ class LibraryPage(tk.Frame):
         top.pack(fill="x")
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="Библиотека", bg=C.bg, fg=C.text, font=font(22, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Библиотека", bg=C.bg, fg=C.text, font=font(26, "bold"), anchor="w").pack(anchor="w")
         tk.Label(left, textvariable=self.subtitle_var, bg=C.bg, fg=C.muted, font=font(9), anchor="w").pack(
             anchor="w", pady=(2, 0)
         )
@@ -2504,7 +2505,7 @@ class DownloadsPage(tk.Frame):
         top.pack(fill="x")
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="Загрузки", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Загрузки", bg=C.bg, fg=C.text, font=font(24, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
             left, text="Торренты и magnet-ссылки: встроенный движок или внешний клиент",
             bg=C.bg, fg=C.muted, font=font(9), anchor="w",
@@ -2769,7 +2770,7 @@ class SourcesPage(tk.Frame):
         top.pack(fill="x")
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True)
-        tk.Label(left, text="Sources", bg=C.bg, fg=C.text, font=font(22, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Sources", bg=C.bg, fg=C.text, font=font(26, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
             left,
             text="Источники игр в формате JSON (Hydra Launcher Download Sources): подключайте ссылки и скачивайте игры",
@@ -3213,9 +3214,9 @@ class SettingsPage(tk.Frame):
 
         header = tk.Frame(self, bg=C.bg)
         header.pack(fill="x", padx=28, pady=(22, 8))
-        tk.Label(header, text="Настройки", bg=C.bg, fg=C.text, font=font(19, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(header, text="Настройки", bg=C.bg, fg=C.text, font=font(24, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
-            header, text="Папки загрузок, поведение торрентов и служебная информация",
+            header, text="Папки загрузок, поведение торрентов, CSS-тема и служебная информация",
             bg=C.bg, fg=C.muted, font=font(9), anchor="w",
         ).pack(anchor="w", pady=(3, 0))
 
@@ -3299,6 +3300,68 @@ class SettingsPage(tk.Frame):
             kind="secondary", size=9, padx=10, pady=5,
         ).pack(side="left")
 
+        css_card = tk.Frame(
+            body, bg=C.card, highlightthickness=1, highlightbackground=C.border, padx=20, pady=16,
+        )
+        css_card.pack(fill="x", padx=(0, 12), pady=(12, 0))
+        tk.Label(
+            css_card, text="Пользовательский CSS — тема в стиле Hydra", bg=C.card, fg=C.text,
+            font=font(11, "bold"), anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            css_card,
+            text=(
+                "Напишите CSS как для Hydra — цвета, фон, шрифт и радиусы применятся сразу после «Применить CSS». "
+                "Поддерживаются :root-переменные (--bg, --sidebar, --panel, --card, --card-alt, --card-hover, --border, "
+                "--accent, --accent-hover, --accent-soft, --accent-text, --text, --muted, --dim, --green, --red, --yellow, "
+                "--blue, --radius-button, --radius-input, --radius-card, --font-family) и Hydra-селекторы "
+                "(body, .sidebar, .sidebar__menu-item--active, .title-bar, .header__search, "
+                ".text-field-container__text-field--dark, .container__content, .button--primary, .button--outline, "
+                ".button--dark, .button--danger, .game-card, .game-item, .library-game-card__wrapper, .modal, .toast). "
+                "Свойства: background/background-color, color, border-color, border-radius, font-family. "
+                "Градиенты, url(), blur и анимации в Tk не поддерживаются. Файл сохраняется в custom.css в папке данных."
+            ),
+            bg=C.card, fg=C.muted, font=font(9), anchor="w", justify="left", wraplength=700,
+        ).pack(anchor="w", pady=(5, 8))
+        self.css_enabled_var = tk.BooleanVar(value=True)
+        make_checkbutton(
+            css_card, "Включить пользовательский CSS", self.css_enabled_var, bg=C.card,
+        ).pack(anchor="w", pady=(0, 8))
+        css_editor = tk.Frame(css_card, bg=C.bg, highlightthickness=1, highlightbackground=C.border)
+        css_editor.pack(fill="x")
+        self.css_text = tk.Text(
+            css_editor, height=11, bg=C.panel, fg=C.text, insertbackground=C.text,
+            relief="flat", bd=0, highlightthickness=0, wrap="none", undo=True,
+            selectbackground=C.accent, selectforeground=C.accent_text, font=("Consolas", 9),
+            padx=10, pady=8,
+        )
+        self.css_text.pack(side="left", fill="both", expand=True)
+        css_scroll = ttk.Scrollbar(
+            css_editor, orient="vertical", command=self.css_text.yview,
+            style="Sunshine.Vertical.TScrollbar",
+        )
+        css_scroll.pack(side="right", fill="y")
+        self.css_text.configure(yscrollcommand=css_scroll.set)
+        self.css_status = tk.Label(
+            css_card, text="", bg=C.card, fg=C.muted, font=font(8),
+            anchor="w", justify="left", wraplength=700,
+        )
+        self.css_status.pack(anchor="w", fill="x", pady=(6, 8))
+        css_buttons = tk.Frame(css_card, bg=C.card)
+        css_buttons.pack(anchor="w")
+        make_button(
+            css_buttons, "Применить CSS", self._apply_css, kind="primary", size=9, padx=12, pady=6,
+        ).pack(side="left")
+        make_button(
+            css_buttons, "Сбросить к стандартной теме", self._reset_css,
+            kind="secondary", size=9, padx=10, pady=6,
+        ).pack(side="left", padx=(8, 0))
+        make_button(
+            css_buttons, "Вставить пример Hydra", self._fill_css_example,
+            kind="secondary", size=9, padx=10, pady=6,
+        ).pack(side="left", padx=(8, 0))
+
+
         tk.Label(
             body,
             text=(
@@ -3320,6 +3383,10 @@ class SettingsPage(tk.Frame):
         self.auto_add_var.set(bool(settings.get("auto_add_downloads", True)))
         self.external_var.set(bool(settings.get("external_fallback", True)))
         self._update_info()
+        self.css_enabled_var.set(bool(settings.get("custom_css_enabled", True)))
+        self.css_text.delete("1.0", "end")
+        self.css_text.insert("1.0", self.app.store.load_custom_css())
+        self._update_css_info()
         self.scroll.scroll_to_top()
 
     def _update_info(self):
@@ -3347,6 +3414,50 @@ class SettingsPage(tk.Frame):
         path = filedialog.askdirectory(parent=self, title="Выберите папку загрузок", initialdir=initial)
         if path:
             self.download_var.set(os.path.abspath(path))
+
+    def _update_css_info(self):
+        result = getattr(self.app, "last_theme_result", None) or {}
+        ok = result.get("ok", True)
+        message = result.get("message") or "Стандартная тема Hydra"
+        try:
+            code = self.css_text.get("1.0", "end-1c")
+        except Exception:
+            code = ""
+        lines = len([line for line in code.splitlines() if line.strip()]) if code.strip() else 0
+        prefix = "Строк CSS: {}  ·  ".format(lines) if lines else ""
+        color = C.red if not ok else (C.green if result.get("applied") else C.muted)
+        try:
+            self.css_status.configure(text=prefix + message, fg=color)
+        except Exception:
+            pass
+
+    def _apply_css(self):
+        code = self.css_text.get("1.0", "end-1c")
+        enabled = bool(self.css_enabled_var.get())
+        result = self.app.save_custom_css(code, enabled)
+        try:
+            self.app.set_status("CSS применён: {}".format(result.get("message", "")), temp=True)
+        except Exception:
+            pass
+
+    def _reset_css(self):
+        self.css_text.delete("1.0", "end")
+        self.css_enabled_var.set(True)
+        self.app.save_custom_css("", True)
+        try:
+            self.app.set_status("Стандартная тема Hydra восстановлена", temp=True)
+        except Exception:
+            pass
+
+    def _fill_css_example(self):
+        self.css_text.delete("1.0", "end")
+        self.css_text.insert("1.0", EXAMPLE_CSS)
+        try:
+            self.css_status.configure(
+                text="Пример вставлен — нажмите «Применить CSS»", fg=C.accent,
+            )
+        except Exception:
+            pass
 
     def _save(self):
         folder = self.download_var.get().strip()
@@ -3408,6 +3519,11 @@ class LauncherApp:
             self.hydra_api = HydraApi(self.store.data_dir)
         except Exception:
             self.hydra_api = None
+        self.last_theme_result = None
+        try:
+            self.last_theme_result = apply_custom_css_file(self.store)
+        except Exception as exc:
+            log_error(self.store, "apply_custom_theme", exc)
 
         init_styles(self.root)
         self._build_window()
@@ -3477,12 +3593,12 @@ class LauncherApp:
         tk.Frame(sidebar, bg=C.border, height=1).pack(fill="x", padx=16, pady=(0, 12))
 
         nav_items = [
-            ("library", "Библиотека"),
-            ("catalog", "Каталог"),
-            ("hydra", "Hydra"),
-            ("downloads", "Загрузки"),
-            ("sources", "Sources"),
-            ("settings", "Настройки"),
+            ("library", "▦  Библиотека"),
+            ("catalog", "▣  Каталог"),
+            ("hydra", "◆  Hydra"),
+            ("downloads", "↓  Загрузки"),
+            ("sources", "⇄  Sources"),
+            ("settings", "⚙  Настройки"),
         ]
         for key, title in nav_items:
             item = tk.Frame(sidebar, bg=C.sidebar)
@@ -3536,12 +3652,13 @@ class LauncherApp:
         main.grid_columnconfigure(0, weight=1)
 
         # Глобальная строка быстрой вставки ссылки (Fluent command bar).
-        quick = tk.Frame(main, bg=C.bg)
+        titlebar_bg = getattr(C, "titlebar", C.sidebar)
+        quick = tk.Frame(main, bg=titlebar_bg)
         quick.grid(row=0, column=0, sticky="ew")
-        quick_inner = tk.Frame(quick, bg=C.bg)
-        quick_inner.pack(fill="x", padx=32, pady=(14, 10))
+        quick_inner = tk.Frame(quick, bg=titlebar_bg)
+        quick_inner.pack(fill="x", padx=24, pady=(10, 8))
         tk.Label(
-            quick_inner, text="Ссылка", bg=C.bg, fg=C.dim, font=font(9, "bold"),
+            quick_inner, text="Ссылка", bg=titlebar_bg, fg=C.muted, font=font(9, "bold"),
         ).pack(side="left", padx=(0, 10))
         self.quick_entry = make_entry(quick_inner, width=40)
         self.quick_entry.configure(fg=C.dim)
@@ -3666,12 +3783,11 @@ class LauncherApp:
             return
         self._page = name
         for key, (_item, bar, btn) in self._nav.items():
+            bar.configure(bg=C.sidebar)
             if key == name:
-                bar.configure(bg=C.accent)
-                btn.configure(bg=C.card, hover=C.card_hover, fg=C.text)
+                btn.configure(bg=C.card_hover, hover=C.card_hover, fg=C.text)
             else:
-                bar.configure(bg=C.sidebar)
-                btn.configure(bg=C.sidebar, hover="#2f2f2f", fg=C.muted)
+                btn.configure(bg=C.sidebar, hover=C.card, fg=C.muted)
         page.tkraise()
         if hasattr(page, "on_show"):
             page.on_show()
@@ -3700,7 +3816,7 @@ class LauncherApp:
                 count += 1
             elif task.get("mode") == "external" and task.get("status") == "external":
                 count += 1
-        text = "Загрузки  ·  {}".format(count) if count else "Загрузки"
+        text = "↓  Загрузки  ·  {}".format(count) if count else "↓  Загрузки"
         if text != self._nav_downloads_text:
             self._nav_downloads_text = text
             entry = self._nav.get("downloads")
@@ -4797,6 +4913,56 @@ class LauncherApp:
         except Exception:
             return False
         return True
+
+    def save_custom_css(self, code, enabled=True):
+        """Сохраняет пользовательский CSS, применяет тему и перестраивает интерфейс."""
+        try:
+            self.store.save_custom_css(code, enabled)
+        except Exception as exc:
+            log_error(self.store, "save_custom_css", exc)
+        try:
+            self.last_theme_result = apply_custom_css_file(self.store)
+        except Exception as exc:
+            log_error(self.store, "apply_custom_theme", exc)
+            self.last_theme_result = {
+                "ok": False, "applied": 0, "ignored": 0, "errors": [str(exc)],
+                "message": "Ошибка CSS: {}".format(exc),
+            }
+        self.reload_theme()
+        return self.last_theme_result
+
+    def reload_theme(self):
+        """Пересобирает интерфейс после смены CSS-темы (страница и данные сохраняются)."""
+        current_page = self._page or "library"
+        try:
+            if self._big_picture is not None:
+                self._big_picture.close()
+        except Exception:
+            pass
+        self._big_picture = None
+        try:
+            if self._tick_job is not None:
+                self.root.after_cancel(self._tick_job)
+                self._tick_job = None
+        except Exception:
+            pass
+        try:
+            self.root.configure(bg=C.bg)
+            init_styles(self.root)
+            for child in self.root.winfo_children():
+                child.destroy()
+            self._nav = {}
+            self._pages = {}
+            self._page = None
+            self._quick_placeholder_active = True
+            self._nav_downloads_text = ""
+            self._build_sidebar()
+            self._build_main()
+            self._update_nav_badges()
+            self.show_page(current_page)
+            self._tick()
+        except Exception as exc:
+            log_error(self.store, "reload_theme", exc)
 
     def open_source_item(self, source_id, index):
         source = self.store.get_source(source_id)

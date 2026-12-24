@@ -11,13 +11,20 @@ from .theme import C, font
 from .widgets import ScrollableFrame, make_button, make_entry
 
 
+def _bottom_bar_points(w, h, bar_h, r=12):
+    """????? ?????? ? ???????????? ??????? ?????? ??? ??????? ?? ???????."""
+    r = max(1.0, min(float(r), w / 2.0, bar_h))
+    y = h - bar_h
+    return [0, y, w, y, w, h - r, w, h, w - r, h, r, h, 0, h, 0, h - r]
+
+
 class HydraPage(tk.Frame):
     """Поиск и популярные игры официального каталога Hydra, совместимый с Windows 7."""
 
     PAGE_SIZE = 30
-    CARD_W = 212
-    COVER_H = 104
-    CELL_W = 234
+    CARD_W = 204
+    COVER_H = 100
+    CELL_W = 220
 
     def __init__(self, parent, app):
         super().__init__(parent, bg=C.bg)
@@ -52,7 +59,7 @@ class HydraPage(tk.Frame):
         ).pack(side="right", padx=(0, 8))
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        tk.Label(left, text="Hydra", bg=C.bg, fg=C.text, font=font(21, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Hydra", bg=C.bg, fg=C.text, font=font(24, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
             left, textvariable=self.subtitle_var, bg=C.bg, fg=C.muted, font=font(9), anchor="w",
             justify="left", wraplength=520,
@@ -252,6 +259,21 @@ class HydraPage(tk.Frame):
             except Exception:
                 pass
 
+        title_text = game.get("title") or "Без названия"
+        if len(title_text) > 30:
+            title_text = title_text[:29].rstrip() + "…"
+        meta_parts = []
+        genres = [g for g in (game.get("genres") or []) if g][:2]
+        if genres:
+            meta_parts.append(", ".join(genres))
+        year = game.get("release_year")
+        if year:
+            meta_parts.append(str(year))
+        if not meta_parts:
+            meta_parts.append("Hydra")
+        meta_text = "  ·  ".join(meta_parts)
+        shop = (game.get("shop") or "steam").upper()
+
         def draw_cover(hover=False):
             try:
                 if not canvas.winfo_exists():
@@ -263,25 +285,34 @@ class HydraPage(tk.Frame):
                     canvas.create_image(w // 2, h // 2, image=photo)
                 else:
                     canvas.create_polygon(
-                        round_rect_points(0, 0, w, h, 16), smooth=True, fill=C.card_alt, outline="",
+                        round_rect_points(0, 0, w, h, 14), smooth=True, fill=C.card_alt, outline="",
                     )
                     canvas.create_text(
-                        w // 2, h // 2 - 4, text=initials_for_title(game.get("title", "")),
+                        w // 2, h // 2 - 10, text=initials_for_title(title_text),
                         fill=C.accent, font=font(26, "bold"),
                     )
-                shop = (game.get("shop") or "steam").upper()
+                # Затемняющая плашка снизу — как заголовок на карточках Hydra.
+                canvas.create_polygon(
+                    _bottom_bar_points(w, h, 42, 12), smooth=True, fill="#0c0c0e", outline="",
+                )
+                canvas.create_text(
+                    11, h - 27, text=title_text, anchor="w", fill="#ffffff", font=font(10, "bold"),
+                )
+                canvas.create_text(
+                    11, h - 10, text=meta_text, anchor="w", fill="#aeb0b8", font=font(8),
+                )
                 try:
                     badge_w = tkfont.Font(font=font(7, "bold")).measure(shop) + 14
                 except Exception:
                     badge_w = 44
                 canvas.create_polygon(
                     round_rect_points(8, 8, 8 + badge_w, 26, 9), smooth=True,
-                    fill="#10161d", outline=C.border,
+                    fill="#0c0c0e", outline=C.border,
                 )
-                canvas.create_text(8 + badge_w / 2.0, 17, text=shop, fill=C.accent, font=font(7, "bold"))
+                canvas.create_text(8 + badge_w / 2.0, 17, text=shop, fill=C.text, font=font(7, "bold"))
                 if hover:
                     canvas.create_polygon(
-                        round_rect_points(2, 2, w - 2, h - 2, 14), smooth=True,
+                        round_rect_points(2, 2, w - 2, h - 2, 12), smooth=True,
                         outline=C.accent, width=2, fill="",
                     )
             except tk.TclError:
@@ -304,7 +335,7 @@ class HydraPage(tk.Frame):
 
             try:
                 photo = self.app.catalog_page.request_image(
-                    image_url, self.CARD_W, self.COVER_H, 16, on_loaded,
+                    image_url, self.CARD_W, self.COVER_H, 14, on_loaded,
                 )
             except Exception:
                 photo = None
@@ -316,30 +347,4 @@ class HydraPage(tk.Frame):
         canvas.bind("<Enter>", lambda _e: draw_cover(True))
         canvas.bind("<Leave>", lambda _e: draw_cover(False))
         canvas.bind("<Button-1>", open_dialog)
-
-        title_text = game.get("title") or "Без названия"
-        if len(title_text) > 64:
-            title_text = title_text[:61].rstrip() + "…"
-        title = tk.Label(
-            card, text=title_text, bg=C.bg, fg=C.text, font=font(10, "bold"),
-            anchor="w", justify="left", wraplength=self.CARD_W, cursor="hand2",
-        )
-        title.pack(fill="x", padx=1, pady=(7, 1))
-        title.bind("<Button-1>", open_dialog)
-
-        meta_parts = []
-        genres = [g for g in (game.get("genres") or []) if g][:2]
-        if genres:
-            meta_parts.append(", ".join(genres))
-        year = game.get("release_year")
-        if year:
-            meta_parts.append(str(year))
-        if not meta_parts:
-            meta_parts.append("Hydra")
-        meta = tk.Label(
-            card, text="  ·  ".join(meta_parts), bg=C.bg, fg=C.accent, font=font(8),
-            anchor="w", justify="left", wraplength=self.CARD_W, cursor="hand2",
-        )
-        meta.pack(fill="x", padx=1, pady=(1, 0))
-        meta.bind("<Button-1>", open_dialog)
         return card

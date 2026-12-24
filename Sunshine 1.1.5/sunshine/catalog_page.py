@@ -273,7 +273,7 @@ class CatalogPage(tk.Frame):
         ).pack(side="right", padx=(0, 8))
         left = tk.Frame(top, bg=C.bg)
         left.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        tk.Label(left, text="Каталог", bg=C.bg, fg=C.text, font=font(21, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(left, text="Каталог", bg=C.bg, fg=C.text, font=font(24, "bold"), anchor="w").pack(anchor="w")
         tk.Label(
             left, textvariable=self.subtitle_var, bg=C.bg, fg=C.muted, font=font(9), anchor="w",
             justify="left", wraplength=420,

@@ -35,7 +35,7 @@ class FluentButton(tk.Canvas):
     """Скруглённая кнопка в стиле Windows 11 с подсветкой при наведении."""
 
     def __init__(self, parent, text, command, bg, hover, fg, size=10, weight="normal",
-                 padx=14, pady=7, width=None, radius=12, anchor="center", state="normal",
+                 padx=14, pady=7, width=None, radius=None, anchor="center", state="normal",
                  font_obj=None, **_kwargs):
         self._parent_bg = _widget_bg(parent)
         super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, cursor="hand2")
@@ -47,7 +47,7 @@ class FluentButton(tk.Canvas):
         self._padx = padx
         self._pady = pady
         self._fixed_chars = width
-        self._radius = radius
+        self._radius = radius if radius is not None else getattr(C, "radius_button", 10)
         self._anchor = anchor
         self._font = font_obj or font(size, weight)
         self._state = state
@@ -186,7 +186,7 @@ class FluentEntry(tk.Canvas):
     def __init__(self, parent, textvariable=None, width=30, **kwargs):
         self._parent_bg = _widget_bg(parent)
         super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, height=self.HEIGHT)
-        self._radius = 12
+        self._radius = getattr(C, "radius_input", 10)
         self._focused = False
         self._width_chars = width
         entry_kwargs = {
@@ -478,8 +478,12 @@ class ProgressBar(tk.Canvas):
 class RoundedCard(tk.Canvas):
     """Скруглённая карточка-контейнер: фон рисуется на Canvas, содержимое — в self.body."""
 
-    def __init__(self, parent, bg=C.card, border=C.border, radius=20, inset=8,
+    def __init__(self, parent, bg=None, border=None, radius=None, inset=8,
                  padx=14, pady=12, **kwargs):
+        bg = bg or C.card
+        border = border or C.border
+        if radius is None:
+            radius = getattr(C, "radius_card", 20)
         self._parent_bg = _widget_bg(parent)
         super().__init__(parent, bg=self._parent_bg, highlightthickness=0, bd=0, **kwargs)
         self._card_bg = bg
@@ -533,24 +537,27 @@ class RoundedCard(tk.Canvas):
             pass
 
 
-_BUTTON_STYLES = {
-    "primary": (C.accent, C.accent_hover, C.accent_text),
-    "secondary": ("#323232", "#3f3f3f", C.text),
-    "danger": ("#3f2727", "#4e3030", "#ff9c9c"),
-    "success": ("#243d28", "#2e4d33", C.green),
-    "blue": ("#17384c", "#1f4a63", C.accent),
-    "ghost": (None, "#2f2f2f", C.muted),
-}
+def _button_styles():
+    """Цвета кнопок читаются из темы при каждом создании — работает пользовательский CSS."""
+    return {
+        "primary": (C.accent, C.accent_hover, C.accent_text),
+        "secondary": (getattr(C, "button_secondary", "#242428"), getattr(C, "button_secondary_hover", "#303035"), C.text),
+        "danger": (getattr(C, "button_danger", "#3a1820"), getattr(C, "button_danger_hover", "#4a1f29"), C.red),
+        "success": (getattr(C, "button_success", "#15382a"), getattr(C, "button_success_hover", "#1d4a38"), C.green),
+        "blue": (getattr(C, "blue_soft", "#1b294c"), getattr(C, "blue_soft_hover", "#24376a"), C.blue),
+        "ghost": (None, C.card_hover, C.muted),
+    }
 
 
 def make_button(parent, text, command, kind="primary", size=10, padx=14, pady=7, **kwargs):
     """Создаёт Fluent-кнопку (скруглённую, с hover-эффектом)."""
-    bg, hover, fg = _BUTTON_STYLES.get(kind, _BUTTON_STYLES["primary"])
+    styles = _button_styles()
+    bg, hover, fg = styles.get(kind, styles["primary"])
     if bg is None:
         bg = _widget_bg(parent)
     width = kwargs.pop("width", None)
     anchor = kwargs.pop("anchor", "center")
-    radius = kwargs.pop("radius", 12)
+    radius = kwargs.pop("radius", None)
     state = kwargs.pop("state", "normal")
     font_obj = kwargs.pop("font", None)
     if "fg" in kwargs:
