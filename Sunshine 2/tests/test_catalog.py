@@ -160,6 +160,26 @@ class CatalogAggregationTests(unittest.TestCase):
         self.assertEqual(item.get("cover"), "https://example.org/cover.jpg")
         self.assertEqual(item.get("icon"), "https://example.org/icon.png")
 
+    def test_parse_feed_keeps_screenshots_and_requirements(self):
+        data = {
+            "name": "Feed",
+            "downloads": [{
+                "title": "Rich Game",
+                "uris": ["magnet:?xt=urn:btih:" + "a" * 40],
+                "screenshots": ["https://example.org/1.jpg", {"url": "https://example.org/2.jpg"}],
+                "requirements": {
+                    "minimum": "<b>OS:</b> Windows 7<br><b>Storage:</b> 70 GB",
+                    "recommended": "OS: Windows 10",
+                },
+            }],
+        }
+        parsed = sources.parse_feed(data)
+        item = parsed["items"][0]
+        self.assertEqual(len(item.get("screenshots") or []), 2)
+        self.assertEqual(item["screenshots"][0]["full"], "https://example.org/1.jpg")
+        self.assertEqual(item["requirements"]["minimum"], ["OS: Windows 7", "Storage: 70 GB"])
+        self.assertEqual(item["requirements"]["recommended"], ["OS: Windows 10"])
+
     def test_aggregate_catalog_games_merges_and_filters(self):
         tmp = tempfile.mkdtemp(prefix="catalog_test_")
         try:
@@ -177,6 +197,8 @@ class CatalogAggregationTests(unittest.TestCase):
                     "cover": "https://example.org/cover.jpg",
                     "icon": "https://example.org/icon.png",
                     "file_size": "2 GB",
+                    "screenshots": [{"thumb": "https://example.org/t.jpg", "full": "https://example.org/f.jpg"}],
+                    "requirements": {"minimum": ["OS: Windows 7"]},
                 },
                 {
                     "title": "Just Another Feed",
@@ -200,6 +222,8 @@ class CatalogAggregationTests(unittest.TestCase):
             self.assertEqual(entry["description"], "Shared description")
             self.assertIsNotNone(entry["library_game"])
             self.assertEqual(entry["file_size"], "2 GB")
+            self.assertEqual(entry["screenshots"][0]["full"], "https://example.org/f.jpg")
+            self.assertEqual(entry["requirements"]["minimum"], ["OS: Windows 7"])
         finally:
             import shutil
             shutil.rmtree(tmp, ignore_errors=True)

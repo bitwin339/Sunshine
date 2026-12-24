@@ -27,6 +27,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .game_info import normalize_requirements, normalize_screenshots
+
 
 MAX_FEED_BYTES = 64 * 1024 * 1024  # 64 МБ — с запасом для больших фидов
 
@@ -334,6 +336,31 @@ def _normalize_entry(entry):
             value = ""
         if value:
             item[out_key] = value
+    # Необязательные скриншоты геймплея и системные требования из JSON-источника.
+    shots_raw = None
+    for key in ("screenshots", "screens", "gallery", "screenshotUrls", "screenshotsUrl", "скриншоты"):
+        try:
+            value = entry.get(key)
+        except Exception:
+            value = None
+        if value:
+            shots_raw = value
+            break
+    shots = normalize_screenshots(shots_raw)
+    if shots:
+        item["screenshots"] = shots
+    req_raw = None
+    for key in ("requirements", "systemRequirements", "system_requirements", "sysreq", "системные_требования"):
+        try:
+            value = entry.get(key)
+        except Exception:
+            value = None
+        if value:
+            req_raw = value
+            break
+    requirements = normalize_requirements(req_raw)
+    if requirements["minimum"] or requirements["recommended"]:
+        item["requirements"] = requirements
     return item
 
 

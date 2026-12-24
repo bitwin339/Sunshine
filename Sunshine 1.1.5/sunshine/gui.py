@@ -23,6 +23,7 @@ from . import APP_NAME, __version__
 from .bigpicture import BigPictureWindow, normalize_title, plural_sources
 from .catalog_page import CatalogPage
 from .cover_service import clean_game_title
+from .game_info import format_size_gb, requirements_preview
 from .sources import (
     CloudflareBlockedError,
     classify_link,
@@ -532,6 +533,12 @@ class GameDetailsDialog(BaseDialog):
                 badges, text="Запущена сейчас", bg="#243d28", fg=C.green,
                 font=font(9, "bold"), padx=10, pady=3,
             ).pack(side="left", padx=(0, 8))
+        size_text = format_size_gb(((game.get("catalog_entry") or {}).get("file_size")) or "")
+        if size_text:
+            tk.Label(
+                badges, text="Вес: {}".format(size_text), bg=C.card,
+                fg=C.yellow, font=font(9, "bold"), padx=10, pady=3,
+            ).pack(side="left", padx=(0, 8))
         playtime = int(game.get("playtime_seconds") or 0)
         if playtime > 0:
             tk.Label(
@@ -893,17 +900,28 @@ class AddSourceDialog(BaseDialog):
 
 
 class CatalogGameDialog(BaseDialog):
-    """Карточка игры из «Каталога»: обложка, описание, добавление в библиотеку и скачивание."""
+    """Карточка игры из «Каталога»: обложка, вес, скриншоты, требования и действия."""
 
     COVER_W = 190
     COVER_H = 280
+    SHOT_W = 134
+    SHOT_H = 76
+    SHOT_COUNT = 3
 
     def __init__(self, parent, app, entry):
-        super().__init__(parent, "Карточка игры", min_width=760)
+        super().__init__(parent, "Карточка игры", min_width=880)
         self.app = app
         self.entry = entry
         self._photo = None
         self._cover_canvas = None
+        self._details = {}
+        self._shot_photos = []
+        self._preview_photo = None
+        self._shots_frame = None
+        self._req_frame = None
+        self._size_label = None
+        self._description_label = None
+        self._description_from_entry = True
         self._build()
 
     def _library_game(self):
@@ -923,7 +941,7 @@ class CatalogGameDialog(BaseDialog):
 
         subtitle = [plural_sources(entry.get("source_count") or len(sources))]
         if entry.get("file_size"):
-            subtitle.append(str(entry["file_size"]))
+            subtitle.append(format_size_gb(entry["file_size"]))
         if entry.get("upload_date"):
             subtitle.append(str(entry["upload_date"])[:10])
         if sources:
@@ -931,7 +949,7 @@ class CatalogGameDialog(BaseDialog):
         self.add_header(entry.get("title") or "Без названия", "  ·  ".join(subtitle))
 
         body = tk.Frame(self.container, bg=C.bg)
-        body.pack(fill="both", expand=True, pady=(10, 0))
+        body.pack(fill="both", expand=True, pady=(8, 0))
 
         left = tk.Frame(body, bg=C.bg)
         left.pack(side="left", anchor="n", padx=(0, 20))
@@ -976,20 +994,28 @@ class CatalogGameDialog(BaseDialog):
             )
         tk.Label(
             right, text=status_text, bg=C.bg, fg=status_color, font=font(10, "bold"),
-            anchor="w", justify="left", wraplength=470,
+            anchor="w", justify="left", wraplength=600,
         ).pack(anchor="w", fill="x")
+
+        self._size_label = tk.Label(
+            right, text="", bg=C.bg, fg=C.yellow, font=font(9, "bold"),
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._size_label.pack(anchor="w", fill="x", pady=(5, 0))
 
         description = (entry.get("description") or "").strip()
         if not description and game:
             description = (game.get("description") or "").strip()
+        self._description_from_entry = bool(description)
         if not description:
             description = "Описание не указано."
-        if len(description) > 700:
-            description = description[:697].rstrip() + "…"
-        tk.Label(
+        if len(description) > 420:
+            description = description[:417].rstrip() + "…"
+        self._description_label = tk.Label(
             right, text=description, bg=C.bg, fg=C.muted, font=font(9),
-            anchor="w", justify="left", wraplength=470,
-        ).pack(anchor="w", fill="x", pady=(12, 10))
+            anchor="w", justify="left", wraplength=520,
+        )
+        self._description_label.pack(anchor="w", fill="x", pady=(10, 8))
 
         info_lines = ["Ссылок для скачивания: {}".format(len(entry.get("uris") or []))]
         if installed:
@@ -1000,8 +1026,8 @@ class CatalogGameDialog(BaseDialog):
             info_lines.append("Кнопка «Скачать» станет доступна после добавления игры в библиотеку.")
         tk.Label(
             right, text="\n".join(info_lines), bg=C.bg, fg=C.dim, font=font(8),
-            anchor="w", justify="left", wraplength=470,
-        ).pack(anchor="w", fill="x", pady=(0, 14))
+            anchor="w", justify="left", wraplength=520,
+        ).pack(anchor="w", fill="x", pady=(0, 10))
 
         buttons = tk.Frame(right, bg=C.bg)
         buttons.pack(anchor="w", fill="x", pady=(4, 0))
@@ -1029,6 +1055,263 @@ class CatalogGameDialog(BaseDialog):
                 side="left", padx=(8, 0)
             )
 
+        # Подробности: скриншоты геймплея и системные требования.
+        tk.Frame(self.container, bg=C.border, height=1).pack(fill="x", pady=(10, 6))
+        details_box = tk.Frame(self.container, bg=C.bg)
+        details_box.pack(fill="x")
+
+        shots_col = tk.Frame(details_box, bg=C.bg)
+        shots_col.pack(side="left", anchor="n", padx=(0, 18))
+        tk.Label(
+            shots_col, text="Скриншоты геймплея", bg=C.bg, fg=C.text, font=font(9, "bold"), anchor="w",
+        ).pack(anchor="w", fill="x", pady=(0, 4))
+        shots_width = self.SHOT_W * self.SHOT_COUNT + 8 * (self.SHOT_COUNT - 1)
+        self._shots_frame = tk.Frame(shots_col, bg=C.bg, width=shots_width)
+        self._shots_frame.pack(anchor="w")
+
+        req_col = tk.Frame(details_box, bg=C.bg)
+        req_col.pack(side="left", fill="both", expand=True)
+        tk.Label(
+            req_col, text="Системные требования", bg=C.bg, fg=C.text, font=font(9, "bold"), anchor="w",
+        ).pack(anchor="w", fill="x", pady=(0, 4))
+        self._req_frame = tk.Frame(req_col, bg=C.bg)
+        self._req_frame.pack(fill="x", anchor="w")
+
+        self._details = {}
+        self._shot_photos = []
+        self._render_size()
+        self._render_screenshots()
+        self._render_requirements()
+
+        def apply_details(details):
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._details = details or {}
+            self._apply_details_ui()
+
+        try:
+            details = self.app.catalog_page.request_details(entry, apply_details)
+        except Exception:
+            details = None
+        if details is not None:
+            self._details = details
+            self._apply_details_ui()
+
+    def _fit_content(self):
+        try:
+            if not self.winfo_exists() or not self.winfo_viewable():
+                return
+            self.update_idletasks()
+            width = max(self.min_width, self.winfo_reqwidth())
+            height = self.winfo_reqheight()
+            center_over(self, self.parent, width, height)
+        except Exception:
+            pass
+
+    def _apply_details_ui(self):
+        self._render_size()
+        self._render_screenshots()
+        self._render_requirements()
+        if not self._description_from_entry and self._description_label is not None:
+            try:
+                if self._description_label.winfo_exists():
+                    text = (self._details.get("description") or "").strip()
+                    if text:
+                        if len(text) > 420:
+                            text = text[:417].rstrip() + "…"
+                        self._description_label.configure(text=text)
+            except Exception:
+                pass
+        try:
+            self.after_idle(self._fit_content)
+        except Exception:
+            pass
+
+    def _render_size(self):
+        label = self._size_label
+        if label is None:
+            return
+        try:
+            if not label.winfo_exists():
+                return
+        except Exception:
+            return
+        entry_size = format_size_gb(self.entry.get("file_size") or "")
+        steam_size = (self._details or {}).get("storage") or ""
+        if entry_size:
+            text = "Вес игры: {}".format(entry_size)
+        elif steam_size:
+            text = "Вес игры: ~{} (по данным Steam)".format(steam_size)
+        else:
+            text = "Вес игры: не указан"
+        try:
+            label.configure(text=text, fg=C.yellow if (entry_size or steam_size) else C.dim)
+        except Exception:
+            pass
+
+    def _render_screenshots(self):
+        frame = self._shots_frame
+        if frame is None:
+            return
+        try:
+            if not frame.winfo_exists():
+                return
+            for child in frame.winfo_children():
+                child.destroy()
+        except Exception:
+            return
+        self._shot_photos = []
+        details = self._details or {}
+        shots = list(details.get("screenshots") or [])
+        if not shots:
+            text = "Скриншоты не найдены" if details.get("loaded") else "Загрузка скриншотов…"
+            tk.Label(frame, text=text, bg=C.bg, fg=C.dim, font=font(9), anchor="w").pack(anchor="w", pady=(4, 0))
+            return
+        count = min(self.SHOT_COUNT, len(shots))
+        for index, shot in enumerate(shots[:count]):
+            thumb = (shot.get("thumb") or shot.get("full") or "").strip()
+            full = (shot.get("full") or thumb).strip()
+            canvas = tk.Canvas(
+                frame, width=self.SHOT_W, height=self.SHOT_H, bg=C.bg,
+                highlightthickness=0, bd=0, cursor="hand2",
+            )
+            canvas.pack(side="left", padx=(0, 8 if index < count - 1 else 0))
+            self._draw_screenshot(canvas, None)
+            if full:
+                canvas.bind("<Button-1>", lambda _e, url=full: self._open_screenshot(url))
+            self._load_screenshot(canvas, thumb)
+
+    def _draw_screenshot(self, canvas, photo, hover=False):
+        try:
+            if not canvas.winfo_exists():
+                return
+            canvas.delete("all")
+            w, h = self.SHOT_W, self.SHOT_H
+            if photo is not None:
+                canvas.create_image(w // 2, h // 2, image=photo)
+            else:
+                canvas.create_polygon(
+                    round_rect_points(0, 0, w, h, 10), smooth=True, fill=C.card_alt, outline="",
+                )
+                canvas.create_text(w // 2, h // 2, text="…", fill=C.dim, font=font(12, "bold"))
+            if hover and photo is not None:
+                canvas.create_polygon(
+                    round_rect_points(1, 1, w - 1, h - 1, 9), smooth=True, outline=C.accent, width=2, fill="",
+                )
+        except tk.TclError:
+            pass
+
+    def _load_screenshot(self, canvas, url):
+        url = (url or "").strip()
+        if not url:
+            return
+
+        def on_loaded(loaded):
+            if loaded is None:
+                return
+            try:
+                if not canvas.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._shot_photos.append(loaded)
+            self._draw_screenshot(canvas, loaded)
+            canvas.bind("<Enter>", lambda _e, c=canvas, ph=loaded: self._draw_screenshot(c, ph, True))
+            canvas.bind("<Leave>", lambda _e, c=canvas, ph=loaded: self._draw_screenshot(c, ph, False))
+
+        try:
+            photo = self.app.catalog_page.request_image(url, self.SHOT_W, self.SHOT_H, 10, on_loaded)
+        except Exception:
+            photo = None
+        if photo is not None:
+            self._shot_photos.append(photo)
+            self._draw_screenshot(canvas, photo)
+            canvas.bind("<Enter>", lambda _e, c=canvas, ph=photo: self._draw_screenshot(c, ph, True))
+            canvas.bind("<Leave>", lambda _e, c=canvas, ph=photo: self._draw_screenshot(c, ph, False))
+
+    def _open_screenshot(self, url):
+        try:
+            top = tk.Toplevel(self)
+        except Exception:
+            return
+        top.title("Скриншот · {}".format(self.entry.get("title") or "Игра"))
+        top.configure(bg=C.bg)
+        top.transient(self)
+        top.resizable(False, False)
+        preview_w, preview_h = 800, 450
+        canvas = tk.Canvas(top, width=preview_w, height=preview_h, bg=C.card, highlightthickness=0, bd=0)
+        canvas.pack(padx=12, pady=12)
+        canvas.create_text(preview_w // 2, preview_h // 2, text="Загрузка…", fill=C.muted, font=font(10))
+        top.bind("<Escape>", lambda _e: top.destroy())
+        canvas.bind("<Button-1>", lambda _e: top.destroy())
+
+        def show(photo):
+            if photo is None:
+                return
+            try:
+                if not canvas.winfo_exists():
+                    return
+                self._preview_photo = photo
+                canvas.delete("all")
+                canvas.create_image(preview_w // 2, preview_h // 2, image=photo)
+            except Exception:
+                pass
+
+        try:
+            photo = self.app.catalog_page.request_image(url, preview_w, preview_h, 12, show)
+        except Exception:
+            photo = None
+        if photo is not None:
+            show(photo)
+        try:
+            top.update_idletasks()
+            center_over(top, self, preview_w + 24, preview_h + 24)
+        except Exception:
+            pass
+        try:
+            top.grab_set()
+        except Exception:
+            pass
+
+    def _render_requirements(self):
+        frame = self._req_frame
+        if frame is None:
+            return
+        try:
+            if not frame.winfo_exists():
+                return
+            for child in frame.winfo_children():
+                child.destroy()
+        except Exception:
+            return
+        details = self._details or {}
+        req = details.get("requirements") or {}
+        minimum = requirements_preview(req, "minimum")
+        recommended = requirements_preview(req, "recommended")
+        if not minimum and not recommended:
+            text = "Системные требования не указаны" if details.get("loaded") else "Загрузка системных требований…"
+            tk.Label(frame, text=text, bg=C.bg, fg=C.dim, font=font(9), anchor="w").pack(anchor="w", pady=(4, 0))
+            return
+        if minimum:
+            tk.Label(
+                frame, text="Минимальные", bg=C.bg, fg=C.accent, font=font(8, "bold"), anchor="w",
+            ).pack(anchor="w", fill="x")
+            tk.Label(
+                frame, text="\n".join(minimum), bg=C.bg, fg=C.muted, font=font(8),
+                anchor="w", justify="left", wraplength=380,
+            ).pack(anchor="w", fill="x", pady=(1, 3 if recommended else 0))
+        if recommended:
+            tk.Label(
+                frame, text="Рекомендуемые", bg=C.bg, fg=C.accent, font=font(8, "bold"), anchor="w",
+            ).pack(anchor="w", fill="x")
+            tk.Label(
+                frame, text="\n".join(recommended), bg=C.bg, fg=C.muted, font=font(8),
+                anchor="w", justify="left", wraplength=380,
+            ).pack(anchor="w", fill="x", pady=(1, 0))
+
     def _draw_cover(self, photo):
         canvas = self._cover_canvas
         if canvas is None:
@@ -1053,6 +1336,22 @@ class CatalogGameDialog(BaseDialog):
                 round_rect_points(10, 10, 10 + badge_w, 32, 11), smooth=True, fill=C.accent_soft, outline="",
             )
             canvas.create_text(10 + badge_w / 2.0, 21, text=badge, fill=C.accent, font=font(8, "bold"))
+            size_text = format_size_gb(self.entry.get("file_size") or "")
+            if size_text:
+                size_font = font(8, "bold")
+                try:
+                    text_w = tkfont.Font(font=size_font).measure(size_text)
+                except Exception:
+                    text_w = 8 * len(size_text)
+                size_w = min(w - 20, max(46, text_w + 18))
+                y1 = h - 32
+                canvas.create_polygon(
+                    round_rect_points(10, y1, 10 + size_w, y1 + 22, 11), smooth=True,
+                    fill="#10161d", outline=C.border,
+                )
+                canvas.create_text(
+                    10 + size_w / 2.0, y1 + 11, text=size_text, fill=C.yellow, font=size_font,
+                )
         except tk.TclError:
             pass
 
@@ -1063,6 +1362,10 @@ class CatalogGameDialog(BaseDialog):
             messagebox.showerror("Не удалось добавить в библиотеку", str(exc), parent=self)
             return
         self._build()
+        try:
+            self.after_idle(self._fit_content)
+        except Exception:
+            pass
 
     def _download(self):
         self.ok({"action": "download"})
@@ -1611,9 +1914,12 @@ class LibraryPage(tk.Frame):
         collection = (game.get("collection") or "").strip()
         playtime = int(game.get("playtime_seconds") or 0)
         awaiting = not (game.get("exe") or "").strip()
+        size_text = format_size_gb(((game.get("catalog_entry") or {}).get("file_size")) or "")
         meta_parts = []
         if awaiting and not running:
             meta_parts.append("Ожидает загрузки")
+            if size_text:
+                meta_parts.append(size_text)
         elif collection:
             meta_parts.append(collection)
         if running:

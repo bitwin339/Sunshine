@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 import urllib.request
 from tkinter import ttk
 
@@ -23,7 +24,14 @@ from .bigpicture import (
     round_rect_points,
     _palette_for,
 )
-from .cover_service import SteamCoverService
+from .cover_service import SteamCoverService, SteamDetailsService
+from .game_info import (
+    extract_storage_size,
+    format_size_gb,
+    html_to_lines,
+    normalize_requirements,
+    normalize_screenshots,
+)
 from .sources import looks_like_source_feed
 from .theme import C, font
 from .widgets import ScrollableFrame, make_button, make_entry
@@ -77,6 +85,7 @@ def aggregate_catalog_games(store):
                     "key": key, "title": title, "description": "", "uris": [],
                     "sources": [], "source_ids": [], "source_count": 0,
                     "file_size": "", "upload_date": "", "cover": "", "icon": "",
+                    "screenshots": [], "requirements": {"minimum": [], "recommended": []},
                     "library_game": None, "running": False,
                 }
                 groups[key] = entry
@@ -99,6 +108,15 @@ def aggregate_catalog_games(store):
                 value = (item.get("icon") or "").strip()
                 if value:
                     entry["icon"] = value
+            if not entry["screenshots"] and item.get("screenshots"):
+                shots = normalize_screenshots(item.get("screenshots"))
+                if shots:
+                    entry["screenshots"] = shots
+            if (not entry["requirements"]["minimum"] and not entry["requirements"]["recommended"]
+                    and item.get("requirements")):
+                req = normalize_requirements(item.get("requirements"))
+                if req["minimum"] or req["recommended"]:
+                    entry["requirements"] = req
             for uri in uris:
                 if uri not in entry["uris"]:
                     entry["uris"].append(uri)
@@ -234,6 +252,10 @@ class CatalogPage(tk.Frame):
             self._steam = SteamCoverService(self, self.app.store.data_dir)
         except Exception:
             self._steam = None
+        try:
+            self._steam_details = SteamDetailsService(self, self.app.store.data_dir)
+        except Exception:
+            self._steam_details = None
 
         header = tk.Frame(self, bg=C.bg)
         header.pack(fill="x", padx=28, pady=(22, 8))
@@ -492,6 +514,102 @@ class CatalogPage(tk.Frame):
             self._steam.get(title, on_loaded)
         return None
 
+    def request_image(self, url, width, height, radius, callback):
+        """Загружает произвольную картинку по URL (скриншот) со скруглением."""
+        return self._images.get(url, width, height, radius, lambda _k, p: callback(p))
+
+    # ------------------------------------------------------------------ подробности игры
+    @staticmethod
+    def _entry_local_details(entry):
+        entry = entry or {}
+        shots = normalize_screenshots(entry.get("screenshots") or [])
+        req = normalize_requirements(entry.get("requirements"))
+        storage = format_size_gb(entry.get("file_size") or "")
+        if not storage and (req["minimum"] or req["recommended"]):
+            storage = extract_storage_size(req)
+        return {"screenshots": shots, "requirements": req, "storage": storage}
+
+    def _merge_details(self, entry, steam, loaded=None):
+        local = self._entry_local_details(entry)
+        screenshots = []
+        requirements = {"minimum": [], "recommended": []}
+        storage = ""
+        description = ""
+        genres = []
+        release_date = ""
+        has_steam = isinstance(steam, dict)
+        if has_steam:
+            screenshots = normalize_screenshots(steam.get("screenshots") or [])
+            requirements = normalize_requirements(steam.get("requirements"))
+            storage = format_size_gb(steam.get("storage") or "")
+            description = " ".join(html_to_lines(steam.get("description") or ""))
+            genres = [str(g) for g in (steam.get("genres") or []) if g]
+            release_date = str(steam.get("release_date") or "")
+        if local["screenshots"]:
+            screenshots = local["screenshots"]
+        if local["requirements"]["minimum"] or local["requirements"]["recommended"]:
+            requirements = local["requirements"]
+        if not storage:
+            storage = local["storage"]
+        if not storage and (requirements["minimum"] or requirements["recommended"]):
+            storage = extract_storage_size(requirements)
+        if not storage:
+            storage = format_size_gb((entry or {}).get("file_size") or "")
+        if not storage and has_steam:
+            storage = format_size_gb(steam.get("storage") or "")
+        if loaded is None:
+            loaded = has_steam or bool(local["screenshots"]) or bool(
+                local["requirements"]["minimum"] or local["requirements"]["recommended"]
+            )
+        return {
+            "screenshots": screenshots,
+            "requirements": requirements,
+            "storage": storage,
+            "description": description,
+            "genres": genres,
+            "release_date": release_date,
+            "loaded": bool(loaded),
+            "has_steam": has_steam,
+        }
+
+    def peek_details(self, entry):
+        """Подробности из JSON-источника/кэша Steam без обращения к сети."""
+        steam = None
+        if self._steam_details is not None:
+            try:
+                steam = self._steam_details.peek((entry or {}).get("title") or "")
+            except Exception:
+                steam = None
+        return self._merge_details(entry, steam)
+
+    def request_details(self, entry, callback):
+        """Отдаёт подробности из кэша сразу и догружает скриншоты/требования из Steam."""
+        initial = self.peek_details(entry)
+        local = self._entry_local_details(entry)
+        local_complete = bool(local["screenshots"]) and bool(
+            local["requirements"]["minimum"] or local["requirements"]["recommended"]
+        )
+        if initial.get("has_steam") or local_complete:
+            initial["loaded"] = True
+            return initial
+        if self._steam_details is None:
+            initial["loaded"] = True
+            return initial
+        title = (entry or {}).get("title") or ""
+
+        def on_loaded(_key, steam):
+            merged = self._merge_details(entry, steam, loaded=True)
+            try:
+                callback(merged)
+            except Exception:
+                pass
+
+        try:
+            self._steam_details.get(title, on_loaded)
+        except Exception:
+            pass
+        return initial
+
     # ------------------------------------------------------------------ карточки
     def _build_card(self, entry):
         card = tk.Frame(self.scroll.body, bg=C.bg, width=self.CARD_W)
@@ -627,8 +745,9 @@ class CatalogPage(tk.Frame):
         draw_strip()
 
         meta_parts = [plural_sources(entry.get("source_count") or len(entry.get("sources") or []))]
-        if entry.get("file_size"):
-            meta_parts.append(str(entry["file_size"]))
+        size_text = format_size_gb(entry.get("file_size") or "")
+        if size_text:
+            meta_parts.append(size_text)
         meta_color = C.accent if (entry.get("source_count") or 0) > 1 else C.dim
         meta = tk.Label(
             card, text="  ·  ".join(meta_parts), bg=C.bg, fg=meta_color, font=font(8),
@@ -661,6 +780,22 @@ class CatalogPage(tk.Frame):
                 fill=C.accent_soft, outline="",
             )
             canvas.create_text(10 + badge_w / 2.0, 21, text=badge, fill=C.accent, font=font(8, "bold"))
+            size_text = format_size_gb(entry.get("file_size") or "")
+            if size_text:
+                size_font = font(8, "bold")
+                try:
+                    text_w = tkfont.Font(font=size_font).measure(size_text)
+                except Exception:
+                    text_w = 8 * len(size_text)
+                size_w = min(w - 20, max(46, text_w + 18))
+                y1 = h - 32
+                canvas.create_polygon(
+                    round_rect_points(10, y1, 10 + size_w, y1 + 22, 11), smooth=True,
+                    fill="#10161d", outline=C.border,
+                )
+                canvas.create_text(
+                    10 + size_w / 2.0, y1 + 11, text=size_text, fill=C.yellow, font=size_font,
+                )
             lib = entry.get("library_game")
             if lib:
                 cx, cy = w - 22, 22
